@@ -146,7 +146,7 @@ The game features sophisticated galaxy generation algorithms, realistic physics 
 **Main Flight Interface**:
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│ HUD Display Area                                             │
+│ HUD Display Area                                            │
 │ ┌─────────────┐ ┌─────────────────┐ ┌─────────────────────┐ │
 │ │  Scanner    │ │   Target Info   │ │   System Status     │ │
 │ │   Display   │ │   & Scanner     │ │   & Condition       │ │
@@ -156,19 +156,19 @@ The game features sophisticated galaxy generation algorithms, realistic physics 
 │ │                                                         │ │
 │ │              3D Cockpit View                            │ │
 │ │                                                         │ │
-│ │  [Forward View]      [Rear View]                       │ │
-│ │  [Scanner View]      [Info Display]                    │ │
+│ │  [Forward View]      [Rear View]                        │ │
+│ │  [Scanner View]      [Info Display]                     │ │
 │ │                                                         │ │
 │ └─────────────────────────────────────────────────────────┘ │
 │                                                             │
 │ Control Pad Area                                            │
-│ ┌─────────┬─────────┬─────────┬─────────────────────────────┐ │
+│ ┌─────────┬─────────┬─────────┬───────────────────────────┐ │
 │ │   ↑    │   →    │    ▼    │        Function Keys        │ │
-│ │  ←║→   │  ←║→   │  ←║→   │                             │ │
-│ │   ↓    │   ←    │    ↑    │  F1-Local  F2-Galaxy       │ │
-│ └────────┴────────┴────────┴─────────────────────────────┘ │
+│ │  ←║→   │  ←║→   │  ←║→   │                              │ │
+│ │   ↓    │   ←    │    ↑    │  F1-Local  F2-Galaxy        │ │
+│ └────────┴────────┴────────┴──────────────────────────────┘ │
 │                                                             │
-│ Laser Status │ ECM Status │ Fuel Status │ Missile Status   │
+│ Laser Status │ ECM Status │ Fuel Status │ Missile Status    │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -187,9 +187,9 @@ The game features sophisticated galaxy generation algorithms, realistic physics 
 **Data Entry and Trading Screens**:
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│ TRADE GOODS - Current System: LAVE                        │
+│ TRADE GOODS - Current System: LAVE                          │
 ├─────────────────────────────────────────────────────────────┤
-│ Item Name              Available    Price    Quantity      │
+│ Item Name              Available    Price    Quantity       │
 │ ┌─────────────────────────────────────────────────────────┐ │
 │ │ Food                    50         28       [BUY]       │ │
 │ │ Textiles               120         56       [BUY]       │ │
@@ -203,36 +203,36 @@ The game features sophisticated galaxy generation algorithms, realistic physics 
 │ │ Narcotics               20        1500      [BUY]       │ │
 │ │ Slaves                  10        8000      [BUY]       │ │
 └─────────────────────────────────────────────────────────────┘
-│ Credits: 1,247 | Cargo Used: 8/20 TC | Mass: 1.2 tons      │
+│ Credits: 1,247 | Cargo Used: 8/20 TC | Mass: 1.2 tons       │
 └─────────────────────────────────────────────────────────────┘
 ```
 
 **Mission Briefing Interface**:
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│ MISSION BRIEFING - CONSTICTOR HUNTER                      │
+│ MISSION BRIEFING - CONSTICTOR HUNTER                        │
 ├─────────────────────────────────────────────────────────────┤
 │                                                             │
 │ Commander, intelligence reports indicate the presence of    │
-│ a highly advanced alien vessel designated "The Constrictor"│
-│ in this sector. Your mission, should you choose to accept, │
-│ is to locate and destroy this vessel.                      │
+│ a highly advanced alien vessel designated "The Constrictor" │
+│ in this sector. Your mission, should you choose to accept,  │
+│ is to locate and destroy this vessel.                       │
 │                                                             │
-│ ALERT LEVEL: CRITICAL                                      │
-│ REWARD: 250,000 Credits + Military Clearance               │
-│ TIME LIMIT: None                                           │
+│ ALERT LEVEL: CRITICAL                                       │
+│ REWARD: 250,000 Credits + Military Clearance                │
+│ TIME LIMIT: None                                            │
 │                                                             │
-│ Intel indicates the ship possesses superior technology     │
-│ and combat capabilities. Engagement is advised only with   │
-│ upgraded weaponry and significant combat experience.       │
+│ Intel indicates the ship possesses superior technology      │
+│ and combat capabilities. Engagement is advised only with    │
+│ upgraded weaponry and significant combat experience.        │
 │                                                             │
-│ Mission Parameters:                                        │
-│ • Target: Constrictor-class alien vessel                  │
-│ • Location: Random in current galaxy                       │
-│ • Threat Level: Maximum                                   │
-│ • Suggested Equipment: Military lasers, heavy missiles     │
+│ Mission Parameters:                                         │
+│ • Target: Constrictor-class alien vessel                    │
+│ • Location: Random in current galaxy                        │
+│ • Threat Level: Maximum                                     │
+│ • Suggested Equipment: Military lasers, heavy missiles      │
 │                                                             │
-│ [ACCEPT MISSION] [DECLINE] [REQUEST MORE INFO]             │
+│ [ACCEPT MISSION] [DECLINE] [REQUEST MORE INFO]              │
 └─────────────────────────────────────────────────────────────┘
 ```
 
