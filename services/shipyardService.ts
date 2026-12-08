@@ -18,10 +18,11 @@ class ShipyardService {
 
         const newShip = createShipFromSpec(shipToBuy.type, shipToBuy.type, currentShip.credits - finalCost);
         
-        // Carry over non-ship-specific properties like position
+        // Carry over non-ship-specific properties like position and legal status
         newShip.position = currentShip.position;
         newShip.velocity = { x: 0, y: 0, z: 0 };
         newShip.angle = 0;
+        newShip.legalStatus = currentShip.legalStatus;
 
         playerShipService.setShip(newShip);
 
@@ -58,6 +59,8 @@ class ShipyardService {
             maxShields: newStats.maxShields,
             cargoCapacity: newStats.cargoCapacity,
             maxEnergy: newStats.maxEnergy,
+            maxFuel: newStats.maxFuel,
+            fuel: Math.min(currentShip.fuel, newStats.maxFuel),
             shields: Math.min(currentShip.shields, newStats.maxShields),
             energy: Math.min(currentShip.energy, newStats.maxEnergy),
         };
@@ -97,6 +100,8 @@ class ShipyardService {
             maxShields: newStats.maxShields,
             cargoCapacity: newStats.cargoCapacity,
             maxEnergy: newStats.maxEnergy,
+            maxFuel: newStats.maxFuel,
+            fuel: Math.min(currentShip.fuel, newStats.maxFuel),
             shields: Math.min(currentShip.shields, newStats.maxShields),
             energy: Math.min(currentShip.energy, newStats.maxEnergy),
         };

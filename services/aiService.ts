@@ -3,9 +3,13 @@ import { NPC, StarSystem, Ship, AIState } from '../types';
 import { SHIPS_FOR_SALE } from '../data/ships';
 import { physicsService3D } from './physicsService3D';
 import { playerShipService } from './playerShipService';
+import { missionService } from './missionService';
+import { settingsService } from './settingsService';
+import { audioService } from './audioService';
 import * as CANNON from 'cannon-es';
 
 const PIRATE_SHIP_TYPES = ['Viper', 'Adder', 'Cobra Mk III'];
+const PIRATE_CALLSIGNS = ['Red Corsair', 'Void Fang', 'Iron Jackal', 'Rift Marauder', 'Black Talon', 'Star Viper'];
 
 class AIService {
     private npcs: NPC[] = [];
@@ -63,7 +67,13 @@ class AIService {
         this.notify();
     }
 
-    public createNpcShip(shipType: string, npcType: 'Pirate' | 'Trader' | 'Police', spawnPos?: {x: number, y: number, z: number}): NPC | null {
+    public createNpcShip(
+        shipType: string,
+        npcType: 'Pirate' | 'Trader' | 'Police',
+        spawnPos?: { x: number; y: number; z: number },
+        customName?: string,
+        customBounty?: number
+    ): NPC | null {
         const shipSpecData = SHIPS_FOR_SALE.find(s => s.type === shipType);
         if (!shipSpecData) {
             console.error(`Could not find ship spec for '${shipType}'`);
@@ -77,9 +87,28 @@ class AIService {
             y: 0, 
             z: (Math.random() - 0.5) * 8000 
         };
+
+        const defaultBounty =
+            npcType === 'Pirate'
+                ? shipType === 'Python'
+                    ? 950
+                    : shipType === 'Cobra Mk III'
+                    ? 550
+                    : shipType === 'Viper'
+                    ? 450
+                    : 300
+                : 0;
+
+        const defaultName =
+            npcType === 'Pirate'
+                ? `${this.randomChoice(PIRATE_CALLSIGNS)} (${shipType})`
+                : npcType === 'Police'
+                ? `GalCop Viper Patrol`
+                : `Free Trader (${shipType})`;
         
         return {
             id: id,
+            name: customName || defaultName,
             type: npcType,
             shipType: shipType,
             hull: spec.hull,
@@ -91,6 +120,7 @@ class AIService {
             aiState: npcType === 'Trader' ? 'TRAVEL_TO_STATION' : 'PATROLLING',
             velocity: { x: 0, y: 0, z: 0 },
             angle: 0,
+            bounty: customBounty ?? defaultBounty,
         };
     };
 
@@ -104,49 +134,103 @@ class AIService {
     public spawnEntities(currentSystem: StarSystem) {
         this.clearNpcs();
         
-        const stationPos = { x: 5000, y: 0, z: -1000 }; // Flattened station position
+        const stationPos = { x: 0, y: 0, z: -3400 }; // Station dead-ahead on -Z axis from hyperspace jump point
         const jumpPoint = { x: 0, y: 0, z: 0 };
 
+        const difficulty = settingsService.getSettings().difficulty;
+        const extraPirates = difficulty === 'Ironman' ? 2 : difficulty === 'Veteran' ? 1 : 0;
+
         const isAnarchy = currentSystem.government === 'Anarchy';
-        const numPirates = isAnarchy ? this.randomInt(2, 5) : this.randomInt(0, 2);
+        const activeMission = missionService.getActiveMission();
+        const needsPirateKillsHere =
+            activeMission &&
+            activeMission.status === 'InProgress' &&
+            activeMission.systemId === currentSystem.id &&
+            !!activeMission.requiredKills;
+
+        const minPirates = needsPirateKillsHere ? 3 : isAnarchy ? 2 : 0;
+        const maxPirates = (isAnarchy ? 5 : 2) + extraPirates + (needsPirateKillsHere ? 2 : 0);
+        const numPirates = this.randomInt(minPirates, maxPirates);
         const numTraders = this.randomInt(2, 4);
         const numPolice = (currentSystem.government !== 'Anarchy' && currentSystem.government !== 'Feudal') ? this.randomInt(2, 4) : 0;
 
         const newNpcs: NPC[] = [];
 
-        // Spawn Traders near jump point, heading to station
+        // Spawn Traders along the lane from jump point toward station in 3D space
         for (let i = 0; i < numTraders; i++) {
-            const spawnOffset = { x: (Math.random() - 0.5) * 1000, y: 0, z: (Math.random() - 0.5) * 1000 };
-            const npc = this.createNpcShip('Cobra Mk III', 'Trader', { x: jumpPoint.x + spawnOffset.x, y: 0, z: jumpPoint.z + spawnOffset.z });
+            const spawnPos = {
+                x: jumpPoint.x + (Math.random() - 0.5) * 900,
+                y: (Math.random() - 0.5) * 240,
+                z: jumpPoint.z - 250 - Math.random() * 900,
+            };
+            const npc = this.createNpcShip('Cobra Mk III', 'Trader', spawnPos);
             if (npc) {
                 npc.navigationTarget = stationPos;
                 newNpcs.push(npc);
             }
         }
         
-        // Spawn Police near station
+        // Spawn Police orbiting near station in 3D
         for (let i = 0; i < numPolice; i++) {
-             const spawnOffset = { x: (Math.random() - 0.5) * 500, y: 0, z: (Math.random() - 0.5) * 500 };
-            const npc = this.createNpcShip('Viper', 'Police', { x: stationPos.x + spawnOffset.x, y: 0, z: stationPos.z + spawnOffset.z });
+            const angle = (i / Math.max(1, numPolice)) * Math.PI * 2 + Math.random() * 0.5;
+            const orbitRadius = 380 + Math.random() * 220;
+            const spawnPos = {
+                x: stationPos.x + Math.cos(angle) * orbitRadius,
+                y: stationPos.y + (Math.random() - 0.5) * 220,
+                z: stationPos.z + Math.sin(angle) * orbitRadius,
+            };
+            const npc = this.createNpcShip('Viper', 'Police', spawnPos);
             if (npc) {
-                npc.isHostile = false; 
-                npc.navigationTarget = stationPos; // They patrol around here
+                npc.isHostile = false;
+                npc.navigationTarget = stationPos;
                 newNpcs.push(npc);
             }
         }
 
-        // Spawn Pirates between jump point and station (ambush)
+        // Spawn Pirates along the space lane between jump point and station (3D ambush)
         for (let i = 0; i < numPirates; i++) {
-            const lerpFactor = 0.3 + Math.random() * 0.4; // 30-70% of the way
+            const lerpFactor = 0.28 + Math.random() * 0.44;
             const ambushPos = {
-                x: jumpPoint.x + (stationPos.x - jumpPoint.x) * lerpFactor + (Math.random() - 0.5) * 2000,
-                y: 0,
-                z: jumpPoint.z + (stationPos.z - jumpPoint.z) * lerpFactor + (Math.random() - 0.5) * 2000
+                x: jumpPoint.x + (stationPos.x - jumpPoint.x) * lerpFactor + (Math.random() - 0.5) * 1200,
+                y: (Math.random() - 0.5) * 380,
+                z: jumpPoint.z + (stationPos.z - jumpPoint.z) * lerpFactor + (Math.random() - 0.5) * 500,
             };
             
             const randomShipType = this.randomChoice(PIRATE_SHIP_TYPES);
             const npc = this.createNpcShip(randomShipType, 'Pirate', ambushPos);
             if (npc) newNpcs.push(npc);
+        }
+
+        // Spawn Named Assassination / Storyline Target (e.g., The Constrictor) if active in this system
+        if (
+            activeMission &&
+            activeMission.status === 'InProgress' &&
+            activeMission.targetName &&
+            activeMission.systemId === currentSystem.id
+        ) {
+            const targetPos = {
+                x: (Math.random() - 0.5) * 650,
+                y: (Math.random() - 0.5) * 260,
+                z: stationPos.z * 0.5 + (Math.random() - 0.5) * 500,
+            };
+            const isConstrictor = activeMission.storylineId === 'constrictor_hunt';
+            const bossNpc = this.createNpcShip(
+                activeMission.targetShipType || 'Viper',
+                'Pirate',
+                targetPos,
+                activeMission.targetName,
+                isConstrictor ? 3000 : 1600
+            );
+            if (bossNpc) {
+                if (isConstrictor) {
+                    bossNpc.shipType = 'Constrictor';
+                    bossNpc.maxHull = Math.round(bossNpc.maxHull * 1.35);
+                    bossNpc.hull = bossNpc.maxHull;
+                    bossNpc.maxShields = Math.round(bossNpc.maxShields * 1.4);
+                    bossNpc.shields = bossNpc.maxShields;
+                }
+                newNpcs.push(bossNpc);
+            }
         }
         
         this.npcs = newNpcs;
@@ -389,6 +473,21 @@ class AIService {
             const damage = 5;
             physicsService3D.fireProjectile(npc.id, damage, 800, 'laser', npc.targetId);
             this.cooldowns.set(npc.id, 0.5 + Math.random() * 0.5); // 0.5-1s fire rate
+
+            // Play stereo-panned, distance-attenuated laser SFX relative to 3D cockpit orientation
+            const playerBody = physicsService3D.getShipBody();
+            if (playerBody) {
+                const rel = body.position.vsub(playerBody.position);
+                const playerDist = rel.length();
+                if (playerDist < 1600) {
+                    const localRight = playerBody.quaternion.vmult(new CANNON.Vec3(1, 0, 0));
+                    const lateral = rel.dot(localRight);
+                    audioService.playLaserSound('npc', {
+                        pan: Math.max(-0.85, Math.min(0.85, lateral / 700)),
+                        gain: Math.max(0.15, Math.min(0.85, 1 - playerDist / 1600)),
+                    });
+                }
+            }
         }
     }
 }

@@ -1,166 +1,208 @@
+/**
+ * Authentic Elite (1984) / Alite 8-Galaxy Procedural Generator
+ * Uses the classic Bell & Braben 16-bit 3-word Fibonacci PRNG (0x5A4A, 0x0248, 0xB753),
+ * digraph name table, byte-rotated galaxy twists, and 2:1 galactic chart projection.
+ */
 
 import { StarSystem } from '../types';
+import { NameGenerator } from '../src/game/procedural/NameGenerator';
 
-export const GALAXY_WIDTH = 800;
-export const GALAXY_HEIGHT = 600;
+export const GALAXY_WIDTH = 256;
+export const GALAXY_HEIGHT = 128; // Authentic Elite 2:1 aspect ratio (rawY 0..255 mapped to 0..127.5)
+export const LY_TO_CHART_UNITS = 2.5; // 0.4 LY per chart unit -> 2.5 chart units per LY
 export const GALAXY_SYSTEMS = 256;
-const MIN_SYSTEM_DISTANCE = 35;
+export const TOTAL_GALAXIES = 8;
 
-class SeededRandom {
-  private seed: number;
+export const GALAXY_NAMES: readonly string[] = [
+  'Galaxy I — Core Sector (Lave)',
+  'Galaxy II — Frontier Expanse',
+  'Galaxy III — Rimward Reach',
+  'Galaxy IV — Perseus Drift',
+  'Galaxy V — Corporate Marches',
+  'Galaxy VI — Outer Abyss',
+  'Galaxy VII — Thargoid Frontier',
+  'Galaxy VIII — Deep Horizon',
+];
 
-  constructor(seed: number) {
-    this.seed = seed;
-  }
+const ELITE_PAIRS = '..LEXEGEZACEBISOUSESARMAINDIREA.ERATENBERALAVETIEDORQUANTEISRION';
 
-  // Simple LCG
-  next(): number {
-    this.seed = (this.seed * 9301 + 49297) % 233280;
-    return this.seed / 233280;
-  }
+const ELITE_GOV_LABELS = [
+  'Anarchy',
+  'Feudal',
+  'Multi-Government',
+  'Dictatorship',
+  'Communist',
+  'Confederacy',
+  'Democracy',
+  'Corporate State',
+] as const;
 
-  nextInt(min: number, max: number): number {
-    return Math.floor(this.next() * (max - min + 1)) + min;
-  }
+const ELITE_ECON_LABELS = [
+  'Rich Industrial',
+  'Average Industrial',
+  'Poor Industrial',
+  'Mainly Industrial',
+  'Mainly Agricultural',
+  'Rich Agricultural',
+  'Average Agricultural',
+  'Poor Agricultural',
+] as const;
 
-  choice<T>(arr: readonly T[]): T {
-    return arr[this.nextInt(0, arr.length - 1)];
+const STAR_TYPES: readonly string[] = [
+  'Class G Yellow Dwarf',
+  'Class K Orange Dwarf',
+  'Class M Red Dwarf',
+  'Class F White-Yellow Star',
+  'Class A Blue-White Star',
+  'Binary Star',
+];
+
+function rotateByteLeft(byte: number): number {
+  return ((byte << 1) & 0xfe) | ((byte >> 7) & 1);
+}
+
+function twistGalaxyWord(word: number): number {
+  return (rotateByteLeft((word >> 8) & 0xff) << 8) | rotateByteLeft(word & 0xff);
+}
+
+function mapEliteGovernment(govCode: number): StarSystem['government'] {
+  switch (govCode) {
+    case 0:
+      return 'Anarchy';
+    case 1:
+    case 3:
+      return 'Feudal';
+    case 2:
+    case 4:
+      return 'Alliance';
+    case 5:
+    case 6:
+      return 'Democracy';
+    case 7:
+    default:
+      return 'Corporate';
   }
 }
 
-const SYLLABLES: readonly string[] = [
-    'Ar', 'Be', 'Ce', 'De', 'Er', 'Fa', 'Ga', 'Ha', 'Ir', 'Ja', 'Ka', 'La',
-    'Ma', 'Na', 'Or', 'Pa', 'Qu', 'Ra', 'Sa', 'Ta', 'Ur', 'Va', 'Wa', 'Xe',
-    'Ya', 'Ze', 'An', 'En', 'In', 'On', 'Un', 'Is'
-];
-
-const SPECIAL_NAMES: readonly string[] = [
-    'Lave', 'Riedquat', 'Zaeal', 'Bleeape', 'Rirri', 'Qerris', 'Ceeradi', 
-    'Orarra', 'Inst', 'Our', 'Rusar', 'Errius', 'Cebe', 'Sosole', 'Veques',
-    'Cxeus', 'Zebes', 'Orrer', 'Orrela', 'Agen', 'Diso', 'Loras', 'Ryx', 
-    'Betrius', 'Zedenu', 'Oresr', 'Orutte', 'Zaonce', 'Ortrex', 'Rasalip'
-];
-
-const ECONOMY_TYPES: StarSystem['economy'][] = ['Industrial', 'Agricultural', 'Mining', 'High-Tech', 'Refinery', 'Tourism'];
-const GOVERNMENT_TYPES: StarSystem['government'][] = ['Anarchy', 'Feudal', 'Corporate', 'Democracy', 'Alliance'];
-
-class GalaxyGenerator {
-    private random: SeededRandom;
-    private specialNameIndex = 0;
-
-    constructor(seed: number) {
-        this.random = new SeededRandom(seed);
-    }
-
-    private generateSystemName(systemId: number): string {
-        const specialSystemIndices = [7, 17, 30, 45, 62, 80, 99, 119, 140, 162, 185, 209, 234, 250, 255];
-        if (specialSystemIndices.includes(systemId) && this.specialNameIndex < SPECIAL_NAMES.length) {
-            return SPECIAL_NAMES[this.specialNameIndex++];
-        }
-
-        const syllableCount = this.random.nextInt(2, 3);
-        let name = '';
-        for (let i = 0; i < syllableCount; i++) {
-            name += this.random.choice(SYLLABLES);
-        }
-        return name.charAt(0).toUpperCase() + name.slice(1).toLowerCase();
-    }
-    
-    private generateSystemDescription(name: string, economy: string, government: string): string {
-        const descriptions = [
-            `The ${name} system is a bustling ${economy.toLowerCase()} hub under a ${government.toLowerCase()} government.`,
-            `${name} is known for its strong ${economy.toLowerCase()} sector, overseen by a ${government.toLowerCase()} council.`,
-            `A quiet system, ${name} focuses on its ${economy.toLowerCase()} industry within a ${government.toLowerCase()} framework.`
-        ];
-        return this.random.choice(descriptions);
-    }
-
-    private generateTechLevel(economy: StarSystem['economy'], government: StarSystem['government']): number {
-        let baseTechLevel = 5;
-        
-        switch (economy) {
-          case 'High-Tech': baseTechLevel += 4; break;
-          case 'Industrial': baseTechLevel += 2; break;
-          case 'Refinery': baseTechLevel += 1; break;
-          case 'Tourism': baseTechLevel += 0; break;
-          case 'Mining': baseTechLevel -= 1; break;
-          case 'Agricultural': baseTechLevel -= 2; break;
-        }
-
-        switch (government) {
-            case 'Corporate':
-            case 'Democracy':
-                baseTechLevel += 2; break;
-            case 'Alliance':
-                baseTechLevel += 1; break;
-            case 'Feudal':
-                baseTechLevel -= 1; break;
-            case 'Anarchy':
-                baseTechLevel -= 3; break;
-        }
-
-        return Math.max(1, Math.min(15, baseTechLevel + this.random.nextInt(-2, 2)));
-    }
-
-    private generatePopulation(techLevel: number): number {
-        const basePop = Math.pow(techLevel, 2) * 10000;
-        return Math.floor(basePop * (this.random.next() * 1.5 + 0.5));
-    }
-
-    public generate(): StarSystem[] {
-        const systems: StarSystem[] = [];
-        const positions: {x: number, y: number}[] = [];
-
-        for (let i = 0; i < GALAXY_SYSTEMS; i++) {
-            let x, y, tooClose;
-            let attempts = 0;
-            do {
-                tooClose = false;
-                x = this.random.nextInt(20, GALAXY_WIDTH - 20);
-                y = this.random.nextInt(20, GALAXY_HEIGHT - 20);
-
-                for(const pos of positions) {
-                    const distance = Math.sqrt((pos.x - x)**2 + (pos.y - y)**2);
-                    if (distance < MIN_SYSTEM_DISTANCE) {
-                        tooClose = true;
-                        break;
-                    }
-                }
-                attempts++;
-            } while (tooClose && attempts < 100);
-
-            positions.push({x, y});
-
-            const name = this.generateSystemName(i);
-            const economy = this.random.choice(ECONOMY_TYPES);
-            const government = this.random.choice(GOVERNMENT_TYPES);
-            const description = this.generateSystemDescription(name, economy, government);
-            const techLevel = this.generateTechLevel(economy, government);
-            const population = this.generatePopulation(techLevel);
-            
-            systems.push({
-                id: i,
-                name,
-                x,
-                y,
-                economy,
-                government,
-                description,
-                techLevel,
-                population,
-            });
-        }
-        return systems;
-    }
+function mapEliteEconomy(econCode: number, techLevel: number, govCode: number): StarSystem['economy'] {
+  switch (econCode) {
+    case 0:
+      return techLevel >= 11 ? 'High-Tech' : 'Industrial';
+    case 1:
+      return techLevel >= 12 ? 'High-Tech' : 'Industrial';
+    case 2:
+      return techLevel <= 8 ? 'Mining' : 'Industrial';
+    case 3:
+      return 'Refinery';
+    case 4:
+      return govCode >= 5 ? 'Tourism' : 'Agricultural';
+    case 5:
+    case 6:
+    case 7:
+    default:
+      return 'Agricultural';
+  }
 }
 
-let galaxyCache: StarSystem[] | null = null;
+function generateEliteGalaxy(galaxyIndex: number): StarSystem[] {
+  // Base seed for Galaxy 1 (index 0)
+  let w0 = 0x5a4a;
+  let w1 = 0x0248;
+  let w2 = 0xb753;
 
-export const getGalaxy = (seed: number = 42): StarSystem[] => {
-    if (galaxyCache) {
-        return galaxyCache;
+  // Twist galaxy seed once per galaxy jump (Galaxies 1..8)
+  for (let g = 0; g < galaxyIndex; g++) {
+    w0 = twistGalaxyWord(w0);
+    w1 = twistGalaxyWord(w1);
+    w2 = twistGalaxyWord(w2);
+  }
+
+  const tweakSeed = () => {
+    const temp = (w0 + w1 + w2) & 0xffff;
+    w0 = w1;
+    w1 = w2;
+    w2 = temp;
+  };
+
+  const nameGen = new NameGenerator(`elite_gal_${galaxyIndex}`);
+  const systems: StarSystem[] = [];
+
+  for (let i = 0; i < GALAXY_SYSTEMS; i++) {
+    const rawX = (w1 >> 8) & 0xff;
+    const rawY = (w0 >> 8) & 0xff;
+    const govCode = (w1 >> 3) & 7;
+    let econCode = (w0 >> 8) & 7;
+    if (govCode <= 1) econCode |= 2;
+
+    const techRaw = ((w1 >> 8) & 3) + (econCode ^ 7) + (govCode >> 1) + (govCode & 1);
+    const techLevel = Math.max(1, Math.min(15, techRaw + 1));
+    const popTenthsBillion = 4 * techRaw + econCode + govCode + 1;
+    const population = popTenthsBillion * 100000; // Matches UI display (/ 1_000_000 => e.g. Lave = 2.50M/B scale)
+    const starType = STAR_TYPES[(w2 + i) % STAR_TYPES.length];
+
+    // Authentic 3- or 4-digraph name generation (4 tweaks per system)
+    const longNameFlag = (w0 & 64) !== 0;
+    let rawName = '';
+    for (let p = 0; p < 4; p++) {
+      const pairIdx = 2 * ((w2 >> 8) & 31);
+      tweakSeed();
+      if (p < 3 || longNameFlag) {
+        rawName += ELITE_PAIRS[pairIdx] + ELITE_PAIRS[pairIdx + 1];
+      }
     }
-    const generator = new GalaxyGenerator(seed);
-    galaxyCache = generator.generate();
-    return galaxyCache;
+
+    const cleaned = rawName.replace(/\./g, '');
+    const name = cleaned.length > 0 ? cleaned[0] + cleaned.slice(1).toLowerCase() : `Sector ${i}`;
+
+    const government = mapEliteGovernment(govCode);
+    const economy = mapEliteEconomy(econCode, techLevel, govCode);
+    const faction = nameGen.generateFactionName(name, government);
+    const stationName = nameGen.generateStationName(name, government);
+
+    const eliteEconLabel = ELITE_ECON_LABELS[econCode];
+    const eliteGovLabel = ELITE_GOV_LABELS[govCode];
+    const description =
+      galaxyIndex === 0 && i === 7
+        ? `Lave is most famous for its vast rain forests and the Laveian tree grub. Classic ${eliteEconLabel.toLowerCase()} world under a ${eliteGovLabel.toLowerCase()} (Chart ${rawX}, ${rawY}).`
+        : `${name} is a ${eliteEconLabel.toLowerCase()} system governed by a ${eliteGovLabel.toLowerCase()} (Chart ${rawX}, ${rawY}), administered by ${faction}.`;
+
+    systems.push({
+      id: i,
+      galaxyIndex,
+      name,
+      x: rawX,
+      y: rawY / 2, // 2:1 Elite galactic chart vertical scale
+      economy,
+      government,
+      description,
+      techLevel,
+      population,
+      starType,
+      faction,
+      stationName,
+    });
+  }
+
+  return systems;
+}
+
+const galaxyCache = new Map<number, StarSystem[]>();
+
+export const getGalaxy = (galaxyIndex: number = 0): StarSystem[] => {
+  const idx = ((galaxyIndex % TOTAL_GALAXIES) + TOTAL_GALAXIES) % TOTAL_GALAXIES;
+  const cached = galaxyCache.get(idx);
+  if (cached) return cached;
+  const generated = generateEliteGalaxy(idx);
+  galaxyCache.set(idx, generated);
+  return generated;
+};
+
+/**
+ * Authentic Elite hyperspace distance in light-years:
+ * 0.4 * floor(sqrt(dx^2 + (dy_raw / 2)^2))
+ * Since system.y is already rawY / 2, hypot(dx, dy) matches the exact chart distance.
+ */
+export const getDistanceLY = (a: StarSystem, b: StarSystem): number => {
+  const distUnits = Math.hypot(b.x - a.x, b.y - a.y);
+  return Number((Math.floor(distUnits) * 0.4).toFixed(1));
 };

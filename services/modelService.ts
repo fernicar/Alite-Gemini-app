@@ -1,110 +1,82 @@
-
+/// <reference types="vite/client" />
 import * as THREE from 'three';
-import { getShipFilename } from '../data/shipMapping';
-import { STATIC_MODELS, ModelDefinition } from '../data/staticModelData';
-import { getShipGeometry } from '../data/shipGeometries'; // Fallback
+import { parseDatModel, DatModelMetrics } from '../utils/datParser';
+import { getModelCatalogEntry, resolveModelKey } from '../data/shipMapping';
+
+// Eagerly bundle all authentic Oolite/Alite `.dat.txt` models as raw strings at build time.
+// Zero network latency, zero 404s, and zero external image/texture dependencies.
+const RAW_DAT_MODULES = import.meta.glob<string>(
+  '../assets/plugins/so.oxp/Models/*.dat.txt',
+  { query: '?raw', import: 'default', eager: true }
+);
+
+const RAW_MODELS_BY_KEY: Record<string, string> = {};
+for (const [filePath, rawContent] of Object.entries(RAW_DAT_MODULES)) {
+  const match = filePath.match(/([^/]+)\.dat\.txt$/i);
+  if (match && typeof rawContent === 'string') {
+    RAW_MODELS_BY_KEY[match[1].toLowerCase()] = rawContent;
+  }
+}
 
 class ModelService {
-    private geometryCache = new Map<string, THREE.BufferGeometry>();
+  private geometryCache = new Map<string, THREE.BufferGeometry>();
 
-    public loadModel(shipType: string): Promise<THREE.BufferGeometry> {
-        // This method is now effectively synchronous but kept as Promise for API compatibility
-        const geometry = this.getCachedGeometry(shipType);
-        return Promise.resolve(geometry || getShipGeometry(shipType));
+  public getAvailableModelKeys(): string[] {
+    return Object.keys(RAW_MODELS_BY_KEY).sort();
+  }
+
+  public hasModel(typeOrKey: string): boolean {
+    const key = resolveModelKey(typeOrKey);
+    return Boolean(RAW_MODELS_BY_KEY[key] || RAW_MODELS_BY_KEY[key.replace(/_/g, '')]);
+  }
+
+  public loadModel(shipType: string): Promise<THREE.BufferGeometry> {
+    return Promise.resolve(this.getNormalizedGeometry(shipType));
+  }
+
+  /**
+   * Returns a cached, centered, -Z-facing BufferGeometry normalized so its
+   * largest bounding-box axis equals 2.0 (fits inside [-1, 1]).
+   */
+  public getNormalizedGeometry(typeOrKey: string): THREE.BufferGeometry {
+    const resolvedKey = resolveModelKey(typeOrKey);
+    const actualKey = RAW_MODELS_BY_KEY[resolvedKey]
+      ? resolvedKey
+      : RAW_MODELS_BY_KEY[resolvedKey.replace(/_/g, '')]
+      ? resolvedKey.replace(/_/g, '')
+      : 'cobra_mk_iii';
+
+    const cached = this.geometryCache.get(actualKey);
+    if (cached) return cached;
+
+    const rawText = RAW_MODELS_BY_KEY[actualKey] || RAW_MODELS_BY_KEY['cobra_mk_iii'];
+    const entry = getModelCatalogEntry(actualKey);
+
+    if (rawText) {
+      const geo = parseDatModel(rawText, {
+        category: entry.category,
+        normalizeExtent: 2.0,
+      });
+      this.geometryCache.set(actualKey, geo);
+      return geo;
     }
 
-    public getCachedGeometry(shipType: string): THREE.BufferGeometry | undefined {
-        const filename = getShipFilename(shipType);
-        // Clean filename to key (remove .dat or .dat.txt)
-        const key = filename.replace(/\.dat(\.txt)?$/, '');
-        
-        if (this.geometryCache.has(key)) {
-            return this.geometryCache.get(key);
-        }
+    // Ultra-safe emergency fallback if glob ever returned empty
+    const fallback = new THREE.OctahedronGeometry(1, 0);
+    fallback.computeBoundingBox();
+    fallback.computeBoundingSphere();
+    this.geometryCache.set(actualKey, fallback);
+    return fallback;
+  }
 
-        const modelData = STATIC_MODELS[key];
-        
-        if (modelData) {
-            try {
-                const geo = this.createGeometryFromData(modelData);
-                
-                // Center geometry
-                geo.computeBoundingBox();
-                const center = new THREE.Vector3();
-                if (geo.boundingBox) {
-                    geo.boundingBox.getCenter(center);
-                    geo.translate(-center.x, -center.y, -center.z);
-                    
-                    // Alite/Oolite models face +Z
-                    // Rotate 180 deg around Y to face -Z (standard forward)
-                    geo.rotateY(Math.PI);
-                }
-                
-                this.geometryCache.set(key, geo);
-                return geo;
-            } catch (e) {
-                const errorReport = {
-                    error: "Model geometry construction failed",
-                    shipType: shipType,
-                    modelKey: key,
-                    message: e instanceof Error ? e.message : String(e),
-                    dataPreview: {
-                        numVertices: modelData.vertices.length,
-                        numFaces: modelData.faces.length
-                    }
-                };
-                console.error(JSON.stringify(errorReport, null, 2));
-            }
-        }
-        
-        // Fallback to procedural
-        const fallback = getShipGeometry(shipType);
-        this.geometryCache.set(key, fallback);
-        return fallback;
-    }
+  public getCachedGeometry(shipType: string): THREE.BufferGeometry {
+    return this.getNormalizedGeometry(shipType);
+  }
 
-    private createGeometryFromData(data: ModelDefinition): THREE.BufferGeometry {
-        const positions: number[] = [];
-        const normals: number[] = [];
-        const colors: number[] = [];
-
-        for (const face of data.faces) {
-            const v0Idx = face.indices[0];
-            const v0 = data.vertices[v0Idx];
-            
-            // Triangulate fan
-            for (let i = 1; i < face.indices.length - 1; i++) {
-                const v1Idx = face.indices[i];
-                const v2Idx = face.indices[i+1];
-                
-                const v1 = data.vertices[v1Idx];
-                const v2 = data.vertices[v2Idx];
-
-                if (v0 && v1 && v2) {
-                    positions.push(...v0, ...v1, ...v2);
-                    
-                    // Use face normal for flat shading look
-                    normals.push(...face.normal, ...face.normal, ...face.normal);
-
-                    // Normalize color to 0-1
-                    const r = face.color[0] / 255;
-                    const g = face.color[1] / 255;
-                    const b = face.color[2] / 255;
-                    
-                    colors.push(r, g, b, r, g, b, r, g, b);
-                }
-            }
-        }
-
-        const geometry = new THREE.BufferGeometry();
-        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-        geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-        geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-        
-        geometry.computeBoundingSphere();
-        
-        return geometry;
-    }
+  public getModelMetrics(typeOrKey: string): DatModelMetrics | null {
+    const geo = this.getNormalizedGeometry(typeOrKey);
+    return (geo.userData.metrics as DatModelMetrics | undefined) ?? null;
+  }
 }
 
 export const modelService = new ModelService();

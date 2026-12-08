@@ -33,33 +33,40 @@ class WeaponService {
         const totalEnergyCost = weaponSlots.reduce((acc, { slot }) => acc + (slot.equippedItem?.powerDraw || 0), 0);
         
         if (ship.energy < totalEnergyCost) {
-            // TODO: Play empty click sound?
+            audioService.playWeaponEmptySound();
             return;
         }
 
         let fired = false;
-        
+        let primaryWeaponName = '';
+
         weaponSlots.forEach(({ slot, index }) => {
             const cooldownKey = `player-${index}`;
             if ((this.cooldowns.get(cooldownKey) || 0) <= 0) {
                 const damage = slot.equippedItem?.stats?.damage || 0;
-                // Default projectile speed if not specified
-                const speed = 800; 
-                
+                const speed = 1250;
+
                 physicsService3D.fireProjectile(ship.id, damage, speed, 'laser', undefined, direction);
-                
-                // Determine fire rate (shots per second). Default to 1.
-                const rate = slot.equippedItem?.stats?.rate || 2; 
+
+                const rate = slot.equippedItem?.stats?.rate || 2;
                 const delay = rate > 0 ? 1 / rate : 0.5;
-                
+
                 this.cooldowns.set(cooldownKey, delay);
+                if (!primaryWeaponName && slot.equippedItem?.name) {
+                    primaryWeaponName = slot.equippedItem.name.toLowerCase();
+                }
                 fired = true;
             }
         });
 
         if (fired) {
             playerShipService.useEnergy(totalEnergyCost);
-            audioService.playLaserSound();
+            const variant = primaryWeaponName.includes('military')
+                ? 'military'
+                : primaryWeaponName.includes('beam')
+                ? 'beam'
+                : 'pulse';
+            audioService.playLaserSound(variant);
         }
     }
 }

@@ -1,5 +1,5 @@
 
-import { Vector2D } from '../../types';
+import { Vector2D } from '../../../types';
 
 export enum EconomyType {
   AGRICULTURAL = 'Agricultural',

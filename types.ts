@@ -2,6 +2,7 @@
 
 export interface StarSystem {
   id: number;
+  galaxyIndex?: number;
   name: string;
   x: number;
   y: number;
@@ -10,6 +11,9 @@ export interface StarSystem {
   description: string;
   techLevel: number;
   population: number;
+  starType?: string;
+  faction?: string;
+  stationName?: string;
 }
 
 export type CommodityCategory = 'Consumer Goods' | 'Industrial Goods' | 'Raw Materials' | 'Technology' | 'Luxury' | 'Military';
@@ -19,6 +23,7 @@ export interface Commodity {
   category: CommodityCategory;
   basePrice: number;
   weight: number; // in tonnes
+  illegal?: boolean;
 }
 
 export interface MarketGood {
@@ -28,12 +33,19 @@ export interface MarketGood {
   buyPrice: number;
   sellPrice: number;
   weight: number;
+  basePrice?: number;
+  trend?: 'BULLISH' | 'BEARISH' | 'STABLE';
+  priceHistory?: number[];
+  demandLevel?: number;
+  supplyLevel?: number;
+  illegal?: boolean;
 }
 
 export interface CargoItem {
   name: string;
   quantity: number;
   weight: number; // tonnes per unit
+  avgPurchasePrice?: number;
 }
 
 export type EquipmentCategory = 'Weapon' | 'Utility' | 'Core' | 'Optional';
@@ -49,12 +61,18 @@ export interface EquipmentItem {
     mass: number;
     powerDraw: number;
     compatibleSlotTypes: ShipSlotType[];
+    description?: string;
     stats: {
         damage?: number;
         shieldStrength?: number;
         cargoIncrease?: number;
         powerGenerated?: number;
         rate?: number;
+        fuelScoopRate?: number;
+        dockingAssist?: boolean;
+        galacticJump?: boolean;
+        ecmCapable?: boolean;
+        jumpBoost?: number;
     };
 }
 
@@ -80,6 +98,7 @@ export interface ShipSpec {
     basePrice: number;
     mass: number;
     maxMissiles?: number;
+    description?: string;
 }
 
 export interface ShipForSale {
@@ -106,6 +125,7 @@ export interface NPC {
   targetId?: string;
   name?: string; // Add name for specific targets
   navigationTarget?: { x: number; y: number; z: number }; // For travelling logic
+  bounty?: number;
 }
 
 export interface Celestial {
@@ -140,7 +160,7 @@ export interface Ship {
   energyPips: { sys: number; eng: number; wep: number };
   missiles: number;
   maxMissiles: number;
-  legalStatus: 'Clean' | 'Offender' | 'Fugitive';
+  legalStatus: 'Clean' | 'Offender' | 'Fugitive' | 'Public Enemy';
 }
 
 export interface Salvage {
@@ -153,18 +173,24 @@ export interface Mission {
   id: string;
   title: string;
   description: string;
-  type: 'Bounty' | 'Delivery' | 'Assassination';
+  type: 'Bounty' | 'Delivery' | 'Assassination' | 'Smuggling' | 'Survey' | 'Storyline';
+  difficulty?: 'Easy' | 'Medium' | 'Hard' | 'Extreme';
   reward: number;
+  reputationReward?: number;
+  faction?: string;
   status: 'Available' | 'InProgress' | 'Completed' | 'Failed';
   
   // Mission Logic
-  systemId: number; // The system where the mission takes place (or destination)
+  systemId: number; // The system where the mission takes place (or origin)
   targetName?: string; // For assassination
   targetShipType?: string; // For bounty/assassination
   requiredKills?: number; // For bounty
   currentKills?: number; // Progress
-  cargoRequired?: CargoItem; // For delivery
+  cargoRequired?: CargoItem; // For delivery/smuggling
   destinationSystemId?: number; // Explicit destination if different from origin
+  destinationSystemName?: string;
+  storylineId?: string;
+  storylineOrder?: number;
 }
 
 export interface PhysicsState {
@@ -201,4 +227,15 @@ export interface VisualEffect {
   remainingLife: number; // in ms
   maxLife: number; // in ms
   angle?: number;
+}
+
+export interface Vector2D {
+  x: number;
+  y: number;
+}
+
+export interface Vector3D {
+  x: number;
+  y: number;
+  z: number;
 }
