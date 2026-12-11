@@ -8,6 +8,8 @@ import { playerShipService } from './playerShipService';
 import { commanderService } from './commanderService';
 import { getGalaxy, getDistanceLY } from './galaxyService';
 import { SeededRandomGenerator } from '../src/game/procedural/SeededRandomGenerator';
+import { getCommodityByName } from '../data/commodities';
+import { ledgerService } from './ledgerService';
 
 const PIRATE_NAMES = [
   '"One-Eye" Jack',
@@ -92,7 +94,11 @@ class MissionService {
 
     if (!completed.includes('intro_trade')) {
       const { dest, distLY } = this.pickNearbyDestination(system, rand, 6.2);
-      const cargo: CargoItem = { name: 'Medical Supplies', quantity: 4, weight: 1 };
+      const cargo: CargoItem = {
+        name: 'Medical Supplies',
+        quantity: 4,
+        weight: getCommodityByName('Medical Supplies')?.weight ?? 1,
+      };
       return {
         id: `story-intro-${system.id}`,
         title: '[CAMPAIGN I] Frontier Relief Courier',
@@ -188,7 +194,11 @@ class MissionService {
       systemId: system.id,
       destinationSystemId: deliveryDest.id,
       destinationSystemName: deliveryDest.name,
-      cargoRequired: { name: freightGood, quantity: freightQty, weight: 1 },
+      cargoRequired: {
+        name: freightGood,
+        quantity: freightQty,
+        weight: getCommodityByName(freightGood)?.weight ?? 1,
+      },
     });
 
     // 3. Bounty Patrol (local system)
@@ -248,7 +258,11 @@ class MissionService {
         systemId: system.id,
         destinationSystemId: smuggleDest.id,
         destinationSystemName: smuggleDest.name,
-        cargoRequired: { name: illicitName, quantity: smuggleQty, weight: 1 },
+        cargoRequired: {
+          name: illicitName,
+          quantity: smuggleQty,
+          weight: getCommodityByName(illicitName)?.weight ?? 1,
+        },
       });
     }
 
@@ -290,23 +304,25 @@ class MissionService {
     return { success: true, message: `Contract accepted: ${mission.title}` };
   }
 
-  public abandonMission(): { success: boolean; message: string } {
+  public abandonMission(system?: StarSystem): { success: boolean; message: string } {
     if (!this.activeMission) return { success: false, message: 'No active mission.' };
 
+    const abandoned = this.activeMission;
     const ship = playerShipService.getShip();
-    const faction = this.activeMission.faction;
+    const faction = abandoned.faction;
     let message = 'Contract terminated.';
     let newCredits = ship.credits;
     let newCargo = [...ship.cargo];
 
-    const fine = Math.floor(this.activeMission.reward * 0.1);
+    const fine = Math.floor(abandoned.reward * 0.1);
+    const actualDeducted = Math.min(ship.credits, fine);
     if (fine > 0) {
       newCredits = Math.max(0, newCredits - fine);
       message += ` Breach penalty: ${fine.toLocaleString()} ©.`;
     }
 
-    if (this.activeMission.cargoRequired) {
-      const req = this.activeMission.cargoRequired;
+    if (abandoned.cargoRequired) {
+      const req = abandoned.cargoRequired;
       newCargo = newCargo
         .map(c => (c.name === req.name ? { ...c, quantity: Math.max(0, c.quantity - req.quantity) } : c))
         .filter(c => c.quantity > 0);
@@ -314,6 +330,20 @@ class MissionService {
     }
 
     playerShipService.setShip({ ...ship, credits: newCredits, cargo: newCargo });
+    if (actualDeducted > 0) {
+      ledgerService.record({
+        systemId: system?.id ?? abandoned.systemId,
+        systemName: system?.name || 'Mission Board',
+        type: 'FINE',
+        category: 'CONTRACTS',
+        creditDelta: -actualDeducted,
+        commodity: `Contract Breach: ${abandoned.title}`,
+        detail: '10% contract termination penalty',
+        quantity: 1,
+        pricePerUnit: actualDeducted,
+        totalValue: actualDeducted,
+      });
+    }
     commanderService.recordMissionFailed(faction);
 
     this.activeMission = null;
@@ -361,7 +391,7 @@ class MissionService {
     }
   }
 
-  public checkDockingCompletion(systemId: number): string | null {
+  public checkDockingCompletion(systemId: number, systemName?: string): string | null {
     if (!this.activeMission) return null;
 
     const mission = this.activeMission;
@@ -380,7 +410,7 @@ class MissionService {
 
         const reward = mission.reward;
         const title = mission.title;
-        this.completeMissionRewards();
+        this.completeMissionRewards(systemId, systemName);
         return `Contract Complete: ${title} (+${reward.toLocaleString()} ©)`;
       } else {
         commanderService.recordMissionFailed(mission.faction);
@@ -394,18 +424,30 @@ class MissionService {
     if (mission.status === 'Completed') {
       const reward = mission.reward;
       const title = mission.title;
-      this.completeMissionRewards();
+      this.completeMissionRewards(systemId, systemName);
       return `Contract Complete: ${title} (+${reward.toLocaleString()} ©)`;
     }
 
     return null;
   }
 
-  private completeMissionRewards() {
+  private completeMissionRewards(systemId?: number, systemName?: string) {
     if (!this.activeMission) return;
     const completed = this.activeMission;
     const ship = playerShipService.getShip();
     playerShipService.setShip({ ...ship, credits: ship.credits + completed.reward });
+    ledgerService.record({
+      systemId: systemId ?? completed.destinationSystemId ?? completed.systemId,
+      systemName: systemName || completed.destinationSystemName || 'Station',
+      type: 'MISSION',
+      category: 'CONTRACTS',
+      creditDelta: completed.reward,
+      commodity: completed.title,
+      detail: completed.faction ? `Contract payout by ${completed.faction}` : 'Contract completed',
+      quantity: 1,
+      pricePerUnit: completed.reward,
+      totalValue: completed.reward,
+    });
     commanderService.recordMissionCompleted(
       completed.faction,
       completed.reputationReward ?? 8,

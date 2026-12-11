@@ -62,22 +62,24 @@ const HelpModal: React.FC<HelpModalProps> = ({ onClose }) => {
           {tab === 'CONTROLS' && (
             <div className="space-y-3">
               <p className="text-xs text-slate-400">
-                Full 6-DOF 3D flight using a Virtual Joystick Mouse + Keyboard (no pointer lock or middle-mouse button required). Switch between agile <strong className="text-cyan-300">COMBAT</strong> and precision <strong className="text-emerald-300">LANDING</strong> mode with <span className="font-mono text-white">Tab</span> to match your roll with rotating station docking slots—or press <span className="font-mono text-white">C</span> near the station for quick docking.
+                Full 6-DOF 3D flight using a Virtual Joystick Mouse + Keyboard (no pointer lock or middle-mouse button required). Lateral strafe (<span className="font-mono text-emerald-300">Q / E</span>) and vertical thrusters (<span className="font-mono text-cyan-300">R / F</span>) are always available without rolling. Press <span className="font-mono text-white">Tab</span> to switch between agile <strong className="text-cyan-300">COMBAT</strong> and precision <strong className="text-emerald-300">LANDING</strong> speed/sensitivity (by default this also swaps <span className="font-mono text-white">A / D</span> and <span className="font-mono text-white">Q / E</span>; toggleable in Settings).
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono text-xs">
                 {[
                   ['Mouse Position', 'Pitch & Yaw (or Classic Roll in Settings)'],
-                  ['A / D or Q / E', 'Precision Roll (Match Station Slot)'],
+                  ['A / D', 'Roll (Match Station Slot) — or Yaw in Classic'],
+                  ['Q / E', 'Lateral Strafe Left / Right (Always On)'],
+                  ['Tab', 'Toggle COMBAT / LANDING (Swaps A/D ↔ Q/E if ON)'],
                   ['W / S or Scroll', 'Adjust Cruise Throttle (-40% to 100%)'],
                   ['X', 'Full Stop (Zero Throttle)'],
                   ['R / F', 'Vertical Maneuvering Thrusters Up / Down'],
-                  ['Shift + A / D', 'Lateral Strafe (in Landing Mode)'],
                   ['Left Click / Space', 'Fire Primary Lasers (Hold for Auto-Fire)'],
                   ['Right Click / M', 'Lock & Launch Homing Missile'],
-                  ['Tab', 'Toggle COMBAT vs LANDING Precision Mode'],
                   ['V', 'Switch COCKPIT vs 3D CHASE Camera'],
                   ['C / L', 'Quick Dock in Range (or Fly Aligned into Slot)'],
                   ['T • 1 / 2 / 3', 'Cycle Target • SYS / ENG / WEP Pips'],
+                  ['G • B', 'Fire E.C.M. Pulse • Detonate Energy Bomb'],
+                  ['H • K • J', 'Retro Rockets • Toggle Cloak • Eject Escape Pod'],
                 ].map(([key, desc]) => (
                   <div key={key} className="bg-black/40 border border-slate-800 rounded p-2.5 flex justify-between gap-2">
                     <span className="text-cyan-300 font-bold shrink-0">{key}</span>
@@ -100,7 +102,10 @@ const HelpModal: React.FC<HelpModalProps> = ({ onClose }) => {
                 <strong className="text-cyan-200">Power Distribution:</strong> Shift pips to <span className="font-mono text-cyan-300">SYS</span> for faster shield regeneration, <span className="font-mono text-orange-300">ENG</span> for top speed, or <span className="font-mono text-red-300">WEP</span> for sustained laser output.
               </p>
               <p>
-                <strong className="text-emerald-300">Salvage Scooping:</strong> Destroyed vessels may jettison cargo canisters. Fly gently over canisters to scoop free trade goods.
+                <strong className="text-emerald-300">Salvage &amp; Asteroid Mining:</strong> Destroyed vessels and fractured asteroids drop salvage canisters. Equip a <em>Mining Laser</em> to crack asteroids rapidly for Minerals, Alloys, Gold, and Platinum, and install a <em>Fuel Scoop</em> to auto-tractor canisters on approach.
+              </p>
+              <p>
+                <strong className="text-orange-300">Missiles &amp; Countermeasures:</strong> Hostile ships may launch homing missiles. Trigger your <em>E.C.M. System</em> (<span className="font-mono text-white">G</span>) to detonate incoming missiles, or install an <em>Escape Capsule</em> (<span className="font-mono text-white">J</span> / auto-eject on hull loss) to recover your insured ship and clear your criminal record.
               </p>
             </div>
           )}
@@ -139,12 +144,19 @@ const HelpModal: React.FC<HelpModalProps> = ({ onClose }) => {
           {tab === 'EQUIPMENT' && (
             <div className="space-y-2">
               {[
-                ['2C Military Laser', 'High-output combat laser for shredding Viper and Python shields.'],
-                ['3B Long-Range FSD', 'Expands maximum hyperspace jump capacity by +3.5 LY.'],
-                ['1B Solar Fuel Scoop', 'Automatically harvests hydrogen fuel when flying close to a system star.'],
-                ['1A Docking Computer', 'Triples safe docking engagement range and speed tolerance near stations.'],
-                ['1A E.C.M. System', 'Electronic countermeasures that reduce incoming missile lock damage.'],
-                ['2A Galactic Hyperdrive', 'Enables intergalactic jumps between Galaxies I through VIII.'],
+                ['Homing Missiles (Pylons)', 'Fitted individually on Missile Pylons in Outfitting; buy, sell, or launch with Right-Click / M.'],
+                ['Pulse / Beam / Mining / Military Lasers', 'Canonical Alite weapons (TL 1–10). Mining Lasers deal 3x damage to Asteroids for rich ore yields.'],
+                ['2A Large Cargo Bay (TL 1)', 'Expands cargo hold by +15t for high-volume commodities trading.'],
+                ['1A E.C.M. System (TL 2)', 'Active [G] pulse destroys incoming missiles in range and dampens blast damage.'],
+                ['1B Solar Fuel Scoop (TL 5)', 'Harvests hydrogen fuel near stars and auto-tractors nearby salvage canisters.'],
+                ['1A Escape Capsule (TL 6)', 'Manual [J] or automatic ejection on ship destruction; preserves insured ship & credits and resets GalCop record (cargo lost).'],
+                ['1A Energy Bomb (TL 7)', 'Single-use [B] shockwave obliterating nearby hostiles, asteroids, and missiles.'],
+                ['2A Extra / 4A Naval Energy Unit (TL 8 / 12)', 'Boosts energy & shield recharge rate to 1.8x (Extra) or 2.6x (Naval). Mutually exclusive.'],
+                ['1A Docking Computer (TL 9)', 'Expands safe docking clearance range and approach speed tolerance near stations.'],
+                ['2A Galactic Hyperdrive (TL 10)', 'Single-use intergalactic jump drive bridging Galaxies I through VIII.'],
+                ['1A Retro Rockets (TL 10)', '3–5 one-shot reverse-impulse bursts [H] for instant combat braking and evasion.'],
+                ['1A Cloaking Device (TL 14)', 'Toggleable [K] stealth field that drains energy while hiding you from hostile AI and missile locks.'],
+                ['1A E.C.M. Jammer (TL 14)', 'High-tech counter-countermeasure that prevents enemy E.C.M. systems from destroying your missiles.'],
               ].map(([name, desc]) => (
                 <div key={name} className="bg-black/40 border border-slate-800 rounded p-2.5">
                   <p className="font-orbitron text-xs text-cyan-200">{name}</p>

@@ -3,6 +3,8 @@ import { CommanderData } from '../src/game/models/Commander';
 import { commanderService } from './commanderService';
 import { missionService } from './missionService';
 import { settingsService } from './settingsService';
+import { normalizeShipEquipment } from './shipService';
+import { ledgerService, TradeLogEntry } from './ledgerService';
 
 const SAVE_KEY = 'alite_save_v1';
 
@@ -12,6 +14,7 @@ export interface SaveState {
   galaxyIndex?: number;
   commander?: CommanderData;
   activeMission?: Mission | null;
+  ledger?: TradeLogEntry[];
 }
 
 export const persistenceService = {
@@ -24,6 +27,7 @@ export const persistenceService = {
       galaxyIndex: system.galaxyIndex ?? commander.galaxyIndex ?? 0,
       commander,
       activeMission: missionService.getActiveMission(),
+      ledger: ledgerService.getEntries(),
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(state));
@@ -35,7 +39,11 @@ export const persistenceService = {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
     try {
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw) as SaveState;
+      if (parsed?.ship) {
+        parsed.ship = normalizeShipEquipment(parsed.ship);
+      }
+      return parsed;
     } catch (e) {
       console.error('Failed to parse save', e);
       return null;

@@ -5,6 +5,7 @@ import { Target, NpcEntity, CelestialEntity } from '../App';
 import { Salvage } from '../types';
 import { playerController3D, FlightControlMode } from '../services/playerController3D';
 import { computeSlotRollMismatch } from './SystemView';
+import { ShipEquipmentCapabilities } from '../services/stationService';
 
 interface SystemViewHUDProps {
   shipBody: CANNON.Body | null;
@@ -17,6 +18,10 @@ interface SystemViewHUDProps {
   salvage: Salvage[];
   isFuelScooping?: boolean;
   hasDockingComputer?: boolean;
+  equipmentCaps?: ShipEquipmentCapabilities;
+  isCloaked?: boolean;
+  isEcmActive?: boolean;
+  hasIncomingMissile?: boolean;
   canDock?: boolean;
   missileStatus?: 'unarmed' | 'armed' | 'locked';
   latestNotice?: { title: string; detail: string; kind: string } | null;
@@ -45,6 +50,10 @@ export const SystemViewHUD: React.FC<SystemViewHUDProps> = ({
   salvage,
   isFuelScooping,
   hasDockingComputer,
+  equipmentCaps,
+  isCloaked,
+  isEcmActive,
+  hasIncomingMissile,
   canDock,
   missileStatus,
   latestNotice,
@@ -216,8 +225,9 @@ export const SystemViewHUD: React.FC<SystemViewHUDProps> = ({
           if (curCamera && curTarget) {
             const tBody = curTarget.entity.body;
             const tDist = shipBody.position.distanceTo(tBody.position);
+            const isAsteroid = curTarget.type === 'npc' && curTarget.entity.data.type === 'Asteroid';
             const isHostile = curTarget.type === 'npc' && curTarget.entity.data.isHostile;
-            const tColor = isHostile ? '#fb7185' : '#34d399';
+            const tColor = isAsteroid ? '#d6d3d1' : isHostile ? '#fb7185' : '#34d399';
 
             projVec.set(tBody.position.x, tBody.position.y, tBody.position.z);
             projVec.project(curCamera);
@@ -303,6 +313,7 @@ export const SystemViewHUD: React.FC<SystemViewHUDProps> = ({
             const mismatch = computeSlotRollMismatch(shipBody, stationRoll);
             const isAligned = Math.abs(mismatch) < 0.3;
             const onPlanetSide = shipBody.position.z < stationEntity.body.position.z;
+            const rollKeys = playerController3D.isRollStrafeSwapped() ? 'Q/E' : 'A/D';
 
             const gx = cx;
             const gy = cy + Math.min(138, h * 0.24);
@@ -357,7 +368,7 @@ export const SystemViewHUD: React.FC<SystemViewHUDProps> = ({
                 ? 'BAY FACES PLANET — LOOP TO FRONT'
                 : isAligned
                 ? 'SLOT ROLL ALIGNED'
-                : 'ROLL [A/D] TO MATCH SLOT',
+                : `ROLL [${rollKeys}] TO MATCH SLOT`,
               gx,
               gy + gr + 18
             );
@@ -447,7 +458,13 @@ export const SystemViewHUD: React.FC<SystemViewHUDProps> = ({
               c.data.type === 'Station' ? 3.5 : 4
             )
           );
-          curNpcs.forEach(n => drawBlip(n.body.position, n.data.isHostile ? '#fb7185' : '#34d399', 2.5));
+          curNpcs.forEach(n =>
+            drawBlip(
+              n.body.position,
+              n.data.type === 'Asteroid' ? '#a8a29e' : n.data.isHostile ? '#fb7185' : '#34d399',
+              2.5
+            )
+          );
           curSalvage.forEach(s => drawBlip(new CANNON.Vec3(s.position.x, s.position.y, s.position.z), '#cbd5e1', 2));
         }
       }
@@ -505,8 +522,12 @@ export const SystemViewHUD: React.FC<SystemViewHUDProps> = ({
             drawCompassPip(stationEntity.body.position, '#22d3ee');
           }
           if (curTarget) {
+            const isAsteroid = curTarget.type === 'npc' && curTarget.entity.data.type === 'Asteroid';
             const isHostile = curTarget.type === 'npc' && curTarget.entity.data.isHostile;
-            drawCompassPip(curTarget.entity.body.position, isHostile ? '#fb7185' : '#34d399');
+            drawCompassPip(
+              curTarget.entity.body.position,
+              isAsteroid ? '#a8a29e' : isHostile ? '#fb7185' : '#34d399'
+            );
           }
         }
       }
@@ -548,7 +569,13 @@ export const SystemViewHUD: React.FC<SystemViewHUDProps> = ({
               16
             )
           );
-          curNpcs.forEach(n => drawPanoBlip(n.body.position, n.data.isHostile ? '#fb7185' : '#34d399', 10));
+          curNpcs.forEach(n =>
+            drawPanoBlip(
+              n.body.position,
+              n.data.type === 'Asteroid' ? '#a8a29e' : n.data.isHostile ? '#fb7185' : '#34d399',
+              10
+            )
+          );
           curSalvage.forEach(s =>
             drawPanoBlip(new CANNON.Vec3(s.position.x, s.position.y, s.position.z), '#cbd5e1', 8)
           );
@@ -591,6 +618,23 @@ export const SystemViewHUD: React.FC<SystemViewHUDProps> = ({
 
       {/* Transient Flight Alerts */}
       <div className="absolute top-14 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 z-20">
+        {hasIncomingMissile && (
+          <div className="px-3.5 py-1 rounded bg-red-950/95 border-2 border-red-400 text-red-100 text-xs font-mono font-bold animate-pulse shadow-[0_0_14px_rgba(239,68,68,0.65)]">
+            {equipmentCaps?.ecmCapable
+              ? 'WARNING: INCOMING MISSILE — ACTIVATE E.C.M. [G]'
+              : 'WARNING: INCOMING MISSILE — EVASIVE MANEUVERS!'}
+          </div>
+        )}
+        {isEcmActive && (
+          <div className="px-3 py-1 rounded bg-cyan-950/95 border border-cyan-300 text-cyan-200 text-xs font-mono font-bold shadow-[0_0_12px_rgba(34,211,238,0.5)]">
+            [E] E.C.M. COUNTERMEASURES ACTIVE
+          </div>
+        )}
+        {isCloaked && (
+          <div className="px-3 py-1 rounded bg-indigo-950/95 border border-cyan-400/70 text-cyan-200 text-[11px] font-mono">
+            CLOAKING FIELD ACTIVE — SENSORS MASKED [K]
+          </div>
+        )}
         {missileStatus === 'locked' && (
           <div className="px-3 py-1 rounded bg-red-950/90 border border-red-400 text-red-200 text-[11px] font-mono animate-pulse">
             MISSILE LOCKED — RIGHT-CLICK OR [SPACE] TO LAUNCH

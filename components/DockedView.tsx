@@ -8,6 +8,7 @@ import { stationService } from '../services/stationService';
 import { marketService } from '../services/marketService';
 import { getGalaxy } from '../services/galaxyService';
 import { commanderService } from '../services/commanderService';
+import { COMMODITIES } from '../data/commodities';
 
 interface DockedViewProps {
   currentSystem: StarSystem;
@@ -157,21 +158,31 @@ const DockedView: React.FC<DockedViewProps> = ({
               </p>
             </button>
 
-            <button
-              disabled={quotes.missilesNeeded <= 0}
-              onClick={() => handleServiceAction(stationService.rearmMissiles(currentSystem))}
-              className="text-left p-3 rounded-md border border-orange-500/30 bg-slate-800/70 hover:bg-orange-950/60 disabled:opacity-45 disabled:cursor-not-allowed transition"
-            >
+            <div className="text-left p-3 rounded-md border border-orange-500/30 bg-slate-800/70 flex flex-col justify-between gap-1.5">
               <div className="flex justify-between items-center">
-                <span className="font-orbitron text-xs text-orange-200">Rearm Missiles</span>
+                <span className="font-orbitron text-xs text-orange-200">Missile Rack</span>
                 <span className="font-mono text-xs text-yellow-300">
-                  {quotes.missilesNeeded > 0 ? `${quotes.rearmCost.toLocaleString()} ©` : 'ARMED'}
+                  {ship.missiles || 0} / {ship.maxMissiles || 0}
                 </span>
               </div>
-              <p className="text-[11px] font-mono text-slate-400 mt-1">
-                {ship.missiles || 0} / {ship.maxMissiles || 0} Rack Slots
-              </p>
-            </button>
+              <div className="flex gap-1.5">
+                <button
+                  disabled={quotes.missilesNeeded <= 0}
+                  onClick={() => handleServiceAction(stationService.rearmMissiles(currentSystem))}
+                  className="flex-1 text-[11px] font-mono font-bold py-1 px-2 rounded bg-orange-600/80 hover:bg-orange-500 disabled:bg-slate-700 disabled:opacity-50 text-white transition"
+                >
+                  {quotes.missilesNeeded > 0 ? `Rearm (${quotes.rearmCost.toLocaleString()} ©)` : 'ARMED'}
+                </button>
+                <button
+                  disabled={(ship.missiles || 0) <= 0}
+                  onClick={() => handleServiceAction(stationService.sellMissiles(currentSystem, 1))}
+                  className="text-[11px] font-mono font-bold py-1 px-2 rounded bg-amber-700/80 hover:bg-amber-600 disabled:bg-slate-700 disabled:opacity-45 text-white transition"
+                  title={`Sell 1 Homing Missile (+${quotes.missileSellPrice.toLocaleString()} ©)`}
+                >
+                  Sell 1
+                </button>
+              </div>
+            </div>
 
             <button
               disabled={quotes.bountyOwed <= 0 || !quotes.canPayFinesHere}
@@ -221,7 +232,7 @@ const DockedView: React.FC<DockedViewProps> = ({
                     Commodities Market
                   </p>
                   <p className="text-xs text-slate-400">
-                    Trade 19 goods, scan arbitrage & run market ops
+                    Trade {COMMODITIES.length} goods, scan arbitrage &amp; run market ops
                   </p>
                 </div>
               </div>
@@ -265,7 +276,7 @@ const DockedView: React.FC<DockedViewProps> = ({
                     Ship Outfitting
                   </p>
                   <p className="text-xs text-slate-400">
-                    Lasers, FSDs, Fuel Scoops, Docking & Galactic Drives
+                    Lasers, Missiles, E.C.M., Energy Bombs, Escape Pods &amp; More
                   </p>
                 </div>
               </div>

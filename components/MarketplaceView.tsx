@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Ship, StarSystem, MarketGood, CargoItem, CommodityCategory } from '../types';
 import { marketService, ManipulationStrategy } from '../services/marketService';
+import { ledgerService, LedgerCategory, LedgerEntryType, TradeLogEntry } from '../services/ledgerService';
 import { ShipStatusPanel } from './ShipStatusPanel';
 import { COMMODITIES } from '../data/commodities';
 import { audioService } from '../services/audioService';
@@ -8,6 +9,29 @@ import { tradeRouteGenerator } from '../src/game/procedural/TradeRouteGenerator'
 import { getGalaxy } from '../services/galaxyService';
 
 type MarketTab = 'COMMODITIES' | 'ROUTES' | 'HISTORY_OPS';
+type LedgerFilter = 'ALL' | LedgerCategory;
+
+const LEDGER_FILTERS: { id: LedgerFilter; label: string }[] = [
+  { id: 'ALL', label: 'All' },
+  { id: 'MARKET', label: 'Market' },
+  { id: 'SERVICES', label: 'Services' },
+  { id: 'SHIP_GEAR', label: 'Ship & Gear' },
+  { id: 'CONTRACTS', label: 'Bounties & Missions' },
+];
+
+const LEDGER_TYPE_META: Record<LedgerEntryType, { label: string; className: string }> = {
+  BUY: { label: 'BUY', className: 'bg-amber-950/80 text-amber-300 border-amber-500/40' },
+  SELL: { label: 'SELL', className: 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40' },
+  REFUEL: { label: 'FUEL', className: 'bg-cyan-950/80 text-cyan-300 border-cyan-500/40' },
+  REPAIR: { label: 'REPAIR', className: 'bg-teal-950/80 text-teal-300 border-teal-500/40' },
+  ORDNANCE: { label: 'MISSILE', className: 'bg-orange-950/80 text-orange-300 border-orange-500/40' },
+  OUTFITTING: { label: 'OUTFIT', className: 'bg-purple-950/80 text-purple-300 border-purple-500/40' },
+  SHIPYARD: { label: 'SHIP', className: 'bg-blue-950/80 text-blue-300 border-blue-500/40' },
+  FINE: { label: 'FINE', className: 'bg-red-950/80 text-red-300 border-red-500/40' },
+  MISSION: { label: 'CONTRACT', className: 'bg-indigo-950/80 text-indigo-300 border-indigo-500/40' },
+  BOUNTY: { label: 'BOUNTY', className: 'bg-lime-950/80 text-lime-300 border-lime-500/40' },
+  OPS: { label: 'OPS', className: 'bg-fuchsia-950/80 text-fuchsia-300 border-fuchsia-500/40' },
+};
 
 const CATEGORIES: ('All' | CommodityCategory)[] = [
   'All',
@@ -46,12 +70,21 @@ const MarketplaceView: React.FC<{
 }> = ({ currentSystem, ship, onReturnToStation }) => {
   const [activeTab, setActiveTab] = useState<MarketTab>('COMMODITIES');
   const [categoryFilter, setCategoryFilter] = useState<'All' | CommodityCategory>('All');
+  const [ledgerFilter, setLedgerFilter] = useState<LedgerFilter>('ALL');
+  const [ledgerEntries, setLedgerEntries] = useState<TradeLogEntry[]>(() => ledgerService.getEntries());
   const [marketData, setMarketData] = useState<MarketGood[]>([]);
   const [selectedCommodity, setSelectedCommodity] = useState<MarketGood | null>(null);
   const [tradeQuantity, setTradeQuantity] = useState<number>(1);
   const [error, setError] = useState<string>('');
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [opsLog, setOpsLog] = useState<string>('');
+
+  useEffect(() => {
+    setLedgerEntries(ledgerService.getEntries());
+    return ledgerService.subscribe(() => {
+      setLedgerEntries(ledgerService.getEntries());
+    });
+  }, []);
 
   useEffect(() => {
     setMarketData(marketService.getMarketData(currentSystem));
@@ -70,7 +103,10 @@ const MarketplaceView: React.FC<{
     return tradeRouteGenerator.getRoutesForSystem(galaxy, currentSystem.id, currentSystem.galaxyIndex ?? 0);
   }, [currentSystem]);
 
-  const tradeHistory = marketService.getTradeHistory();
+  const filteredLedger = useMemo(() => {
+    if (ledgerFilter === 'ALL') return ledgerEntries;
+    return ledgerEntries.filter(entry => entry.category === ledgerFilter);
+  }, [ledgerEntries, ledgerFilter]);
 
   const filteredMarket = useMemo(() => {
     if (categoryFilter === 'All') return marketData;
@@ -92,6 +128,32 @@ const MarketplaceView: React.FC<{
     } else {
       setSelectedCommodity(null);
       setError(`This station does not trade ${cargoItem.name}.`);
+    }
+  };
+
+  const handleSellAllFromCargo = (cargoItem: CargoItem) => {
+    const liveItem = ship.cargo.find(c => c.name === cargoItem.name);
+    const qty = liveItem?.quantity ?? cargoItem.quantity;
+    if (qty <= 0) return;
+
+    setError('');
+    setStatusMessage('');
+
+    const result = marketService.sellCommodity(currentSystem, cargoItem.name, qty);
+    if (result.success && result.market) {
+      audioService.playSellSound();
+      setMarketData(result.market);
+      const updatedCommodity = result.market.find(c => c.name === cargoItem.name);
+      setSelectedCommodity(updatedCommodity || null);
+      setTradeQuantity(1);
+      if (typeof result.profit === 'number') {
+        const sign = result.profit >= 0 ? '+' : '';
+        setStatusMessage(`Sold all ${qty}x ${cargoItem.name} (${sign}${result.profit.toLocaleString()} © net P&L)`);
+      } else {
+        setStatusMessage(`Sold all ${qty}x ${cargoItem.name}`);
+      }
+    } else {
+      setError(result.error || `Could not sell ${cargoItem.name}.`);
     }
   };
 
@@ -293,9 +355,12 @@ const MarketplaceView: React.FC<{
 
               {/* Ship Cargo */}
               <div className="bg-slate-800/50 p-3 rounded-lg border border-slate-700 flex flex-col min-h-0">
-                <h3 className="font-orbitron text-sm text-orange-300 border-b border-orange-300/30 pb-1.5 mb-2">
-                  Ship Cargo Hold ({ship.cargo.reduce((a, b) => a + b.quantity * b.weight, 0).toFixed(1)}/{ship.cargoCapacity}T)
-                </h3>
+                <div className="flex items-baseline justify-between gap-2 border-b border-orange-300/30 pb-1.5 mb-2">
+                  <h3 className="font-orbitron text-sm text-orange-300">
+                    Ship Cargo Hold ({ship.cargo.reduce((a, b) => a + b.quantity * b.weight, 0).toFixed(1)}/{ship.cargoCapacity}T)
+                  </h3>
+                  <span className="text-[10px] font-mono text-slate-400">2x-click: sell all</span>
+                </div>
                 <div className="grid grid-cols-[1fr_auto_auto] gap-x-3 text-[11px] font-mono text-gray-400 mb-1.5 px-2">
                   <span>Commodity</span>
                   <span className="text-right">Qty</span>
@@ -311,14 +376,28 @@ const MarketplaceView: React.FC<{
                         <button
                           key={item.name}
                           onClick={() => handleSelectFromCargo(item)}
+                          onDoubleClick={() => handleSellAllFromCargo(item)}
+                          title="Click to select • Double-click to sell all"
                           className={`grid grid-cols-[1fr_auto_auto] gap-x-3 w-full text-left px-2 py-1.5 rounded text-xs transition ${
                             selectedCommodity?.name === item.name ? 'bg-cyan-500/25 border border-cyan-400/50' : 'hover:bg-slate-700/50'
                           }`}
                         >
                           <span className="text-cyan-200 truncate">{item.name}</span>
                           <span className="text-yellow-300 font-mono text-right">{item.quantity}</span>
-                          <span className={`font-mono text-right ${estUnitDiff >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                            {estUnitDiff >= 0 ? `+${estUnitDiff * item.quantity}©` : `${estUnitDiff * item.quantity}©`}
+                          <span
+                            className={`font-mono text-right ${
+                              !localItem
+                                ? 'text-amber-400'
+                                : estUnitDiff >= 0
+                                ? 'text-emerald-400'
+                                : 'text-rose-400'
+                            }`}
+                          >
+                            {!localItem
+                              ? 'Untraded'
+                              : estUnitDiff >= 0
+                              ? `+${estUnitDiff * item.quantity}©`
+                              : `${estUnitDiff * item.quantity}©`}
                           </span>
                         </button>
                       );
@@ -421,34 +500,101 @@ const MarketplaceView: React.FC<{
 
         {activeTab === 'HISTORY_OPS' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 flex-grow min-h-0 overflow-hidden">
-            {/* Trade Ledger */}
+            {/* Commander Financial Ledger */}
             <div className="bg-slate-800/50 p-3 rounded-lg border border-slate-700 flex flex-col min-h-0">
-              <h3 className="font-orbitron text-sm text-cyan-300 border-b border-cyan-400/30 pb-1.5 mb-2">
-                Commander Trade Ledger
-              </h3>
+              <div className="flex items-center justify-between gap-2 border-b border-cyan-400/30 pb-1.5 mb-2">
+                <h3 className="font-orbitron text-sm text-cyan-300">
+                  Commander Financial Ledger ({filteredLedger.length})
+                </h3>
+              </div>
+              <div className="flex flex-wrap gap-1 mb-2">
+                {LEDGER_FILTERS.map(f => (
+                  <button
+                    key={f.id}
+                    onClick={() => {
+                      audioService.playUIClick();
+                      setLedgerFilter(f.id);
+                    }}
+                    className={`px-2 py-0.5 rounded text-[11px] font-mono border transition ${
+                      ledgerFilter === f.id
+                        ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400/60'
+                        : 'bg-slate-900/70 text-slate-400 border-slate-700 hover:text-white'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
               <div className="flex-grow overflow-y-auto space-y-1.5 pr-1">
-                {tradeHistory.length > 0 ? (
-                  tradeHistory.map(entry => (
-                    <div key={entry.id} className="p-2 rounded bg-slate-900/60 border border-slate-700/60 text-xs flex justify-between items-center">
-                      <div>
-                        <span className={`font-bold mr-2 ${entry.type === 'BUY' ? 'text-amber-300' : 'text-emerald-400'}`}>
-                          {entry.type}
-                        </span>
-                        <span className="text-white">{entry.quantity}x {entry.commodity}</span>
-                        <div className="text-[11px] text-slate-400">{entry.systemName} @ {entry.pricePerUnit}©</div>
-                      </div>
-                      <div className="text-right font-mono">
-                        <div className="text-slate-200">{entry.totalValue.toLocaleString()}©</div>
-                        {typeof entry.profit === 'number' && (
-                          <div className={entry.profit >= 0 ? 'text-emerald-400 text-[11px]' : 'text-rose-400 text-[11px]'}>
-                            P&L: {entry.profit >= 0 ? '+' : ''}{entry.profit.toLocaleString()}©
+                {filteredLedger.length > 0 ? (
+                  filteredLedger.map(entry => {
+                    const meta = LEDGER_TYPE_META[entry.type] || LEDGER_TYPE_META.OPS;
+                    const isCredit = entry.creditDelta > 0;
+                    const isDebit = entry.creditDelta < 0;
+                    const formattedDelta =
+                      entry.creditDelta === 0
+                        ? '0 ©'
+                        : `${isCredit ? '+' : '-'}${Math.abs(entry.creditDelta).toLocaleString()} ©`;
+                    const isMarketTrade = entry.type === 'BUY' || entry.type === 'SELL';
+                    return (
+                      <div
+                        key={entry.id}
+                        className="p-2 rounded bg-slate-900/60 border border-slate-700/60 text-xs flex justify-between items-center gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border shrink-0 ${meta.className}`}
+                            >
+                              {meta.label}
+                            </span>
+                            <span className="text-white font-medium truncate">
+                              {isMarketTrade ? `${entry.quantity}x ${entry.commodity}` : entry.commodity}
+                            </span>
                           </div>
-                        )}
+                          <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                            {entry.systemName}
+                            {entry.detail
+                              ? ` • ${entry.detail}`
+                              : isMarketTrade
+                              ? ` @ ${entry.pricePerUnit.toLocaleString()} ©`
+                              : ''}
+                          </div>
+                        </div>
+                        <div className="text-right font-mono shrink-0">
+                          <div
+                            className={
+                              isCredit
+                                ? 'text-emerald-400 font-bold'
+                                : isDebit
+                                ? 'text-amber-300 font-bold'
+                                : 'text-slate-300'
+                            }
+                          >
+                            {formattedDelta}
+                          </div>
+                          {typeof entry.profit === 'number' && (
+                            <div
+                              className={
+                                entry.profit >= 0
+                                  ? 'text-emerald-400 text-[11px]'
+                                  : 'text-rose-400 text-[11px]'
+                              }
+                            >
+                              P&L: {entry.profit >= 0 ? '+' : ''}
+                              {entry.profit.toLocaleString()}©
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))
+                    );
+                  })
                 ) : (
-                  <p className="text-xs text-slate-500 p-2">No transactions recorded yet this session.</p>
+                  <p className="text-xs text-slate-500 p-2">
+                    {ledgerEntries.length === 0
+                      ? 'No transactions recorded yet.'
+                      : 'No transactions match this filter.'}
+                  </p>
                 )}
               </div>
             </div>
@@ -616,7 +762,8 @@ const MarketplaceView: React.FC<{
               </div>
             </div>
           ) : (
-            <div className="flex-grow flex items-center justify-center">
+            <div className="flex-grow flex flex-col items-center justify-center gap-2 px-2">
+              {error && <p className="text-red-400 text-xs text-center">{error}</p>}
               <p className="text-gray-500 text-xs text-center">Select a commodity from the market or your cargo hold to trade.</p>
             </div>
           )}

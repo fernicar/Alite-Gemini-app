@@ -501,9 +501,9 @@ const GalaxyMapView: React.FC<GalaxyMapViewProps> = ({
             <div className="flex items-center gap-2">
               <span className="text-purple-300 font-orbitron">GALACTIC HYPERDRIVE:</span>
               {capabilities.galacticJump ? (
-                <span className="text-emerald-300">2A DRIVE ONLINE</span>
+                <span className="text-emerald-300">2A DRIVE ONLINE (Single-Use — Consumed on Jump)</span>
               ) : (
-                <span className="text-slate-500">Equip 2A Galactic Hyperdrive in Outfitting to jump galaxies</span>
+                <span className="text-slate-500">Equip 2A Galactic Hyperdrive in Outfitting (TL 10+) to jump galaxies</span>
               )}
             </div>
             {capabilities.galacticJump && (

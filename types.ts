@@ -48,8 +48,8 @@ export interface CargoItem {
   avgPurchasePrice?: number;
 }
 
-export type EquipmentCategory = 'Weapon' | 'Utility' | 'Core' | 'Optional';
-export type ShipSlotType = 'CoreInternal' | 'OptionalInternal' | 'Hardpoint' | 'UtilityMount';
+export type EquipmentCategory = 'Weapon' | 'Ordnance' | 'Utility' | 'Core' | 'Optional';
+export type ShipSlotType = 'CoreInternal' | 'OptionalInternal' | 'Hardpoint' | 'MissilePylon' | 'UtilityMount';
 
 export interface EquipmentItem {
     id: string;
@@ -61,6 +61,10 @@ export interface EquipmentItem {
     mass: number;
     powerDraw: number;
     compatibleSlotTypes: ShipSlotType[];
+    minTechLevel?: number; // 1-based system Tech Level required to purchase (per Alite equipment.plist)
+    consumable?: boolean; // Single-use or limited-charge equipment
+    maxCharges?: number; // For multi-burst consumables like Retro Rockets
+    incompatibleWith?: string[]; // Equipment IDs that cannot be equipped simultaneously
     description?: string;
     stats: {
         damage?: number;
@@ -72,7 +76,16 @@ export interface EquipmentItem {
         dockingAssist?: boolean;
         galacticJump?: boolean;
         ecmCapable?: boolean;
+        ecmJammer?: boolean;
         jumpBoost?: number;
+        energyRechargeMultiplier?: number;
+        escapeCapsule?: boolean;
+        energyBomb?: boolean;
+        retroRockets?: boolean;
+        cloakingDevice?: boolean;
+        isMiningLaser?: boolean;
+        laserColor?: 'yellow' | 'blue' | 'green' | 'magenta';
+        missileDamage?: number;
     };
 }
 
@@ -80,6 +93,7 @@ export interface ShipSlot {
     type: ShipSlotType;
     size: number;
     equippedItem: EquipmentItem | null;
+    chargesRemaining?: number;
 }
 
 export interface ShipSpec {
@@ -111,7 +125,7 @@ export type AIState = 'IDLE' | 'PATROLLING' | 'TRAVEL_TO_STATION' | 'INTERCEPT' 
 
 export interface NPC {
   id: string;
-  type: 'Pirate' | 'Trader' | 'Police';
+  type: 'Pirate' | 'Trader' | 'Police' | 'Asteroid';
   shipType: string;
   hull: number;
   maxHull: number;
@@ -126,6 +140,8 @@ export interface NPC {
   name?: string; // Add name for specific targets
   navigationTarget?: { x: number; y: number; z: number }; // For travelling logic
   bounty?: number;
+  missiles?: number;
+  hasEcm?: boolean;
 }
 
 export interface Celestial {
@@ -216,16 +232,19 @@ export interface Projectile {
   damage: number;
   remainingLife: number; // in ms
   targetId?: string;
+  color?: number;
+  isMining?: boolean;
+  ecmResistant?: boolean;
 }
 
 export interface VisualEffect {
   id: string;
-  type: 'explosion' | 'shield_impact' | 'hull_impact';
+  type: 'explosion' | 'shield_impact' | 'hull_impact' | 'energy_bomb' | 'ecm_pulse';
   position: { x: number; y: number; z: number };
   size: number;
   maxSize: number;
-  remainingLife: number; // in ms
-  maxLife: number; // in ms
+  remainingLife: number;
+  maxLife: number;
   angle?: number;
 }
 

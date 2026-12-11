@@ -9,6 +9,7 @@ import { planetStationGenerator } from '../procedural/PlanetStationGenerator';
 import { marketService } from '../../../services/marketService';
 import { commanderService } from '../../../services/commanderService';
 import { playerShipService } from '../../../services/playerShipService';
+import { ledgerService } from '../../../services/ledgerService';
 
 export type ContactRole = 'Station Trader' | 'GalCop Officer' | 'Underworld Broker' | 'Frontier Scout';
 
@@ -288,6 +289,18 @@ class ConversationSystem {
       }
       case 'buy_drink': {
         playerShipService.setShip({ ...ship, credits: ship.credits - 150 });
+        ledgerService.record({
+          systemId: system.id,
+          systemName: system.name,
+          type: 'OPS',
+          category: 'SERVICES',
+          creditDelta: -150,
+          commodity: 'Lavian Brandy Round',
+          detail: `Station Lounge (${contact.name})`,
+          quantity: 1,
+          pricePerUnit: 150,
+          totalValue: 150,
+        });
         commanderService.adjustFactionReputation('Free Traders Guild', 6);
         trustDelta = 15;
         contact.askedTopics.push('buy_drink');
@@ -329,6 +342,18 @@ class ConversationSystem {
       }
       case 'bribe_intel': {
         playerShipService.setShip({ ...ship, credits: ship.credits - 300 });
+        ledgerService.record({
+          systemId: system.id,
+          systemName: system.name,
+          type: 'OPS',
+          category: 'SERVICES',
+          creditDelta: -300,
+          commodity: 'Syndicate Intel Bribe',
+          detail: `Station Lounge (${contact.name})`,
+          quantity: 1,
+          pricePerUnit: 300,
+          totalValue: 300,
+        });
         commanderService.adjustFactionReputation('Frontier Syndicate', 8);
         trustDelta = 18;
         contact.askedTopics.push('bribe_intel');

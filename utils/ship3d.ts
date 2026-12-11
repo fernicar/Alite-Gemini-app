@@ -297,6 +297,8 @@ export const createShipMesh = (
     const botLamp = new THREE.Mesh(lampGeo.clone(), lampMat.clone());
     botLamp.position.set(0, -hh - lampRadius * 1.4, rimZ);
     group.add(botLamp);
+
+    group.userData.dockMouthNormalized = mouthZ;
   }
 
   // Apply world-space scale unless caller requested normalized preview geometry
@@ -304,6 +306,9 @@ export const createShipMesh = (
     const desiredExtent = targetExtent ?? entry.flightScale;
     const s = desiredExtent / 2.0;
     group.scale.setScalar(s);
+    if (group.userData.dockMouthNormalized !== undefined) {
+      group.userData.dockMouthDist = group.userData.dockMouthNormalized * s;
+    }
   }
 
   return { group, thruster: thrusterGroup, metrics };

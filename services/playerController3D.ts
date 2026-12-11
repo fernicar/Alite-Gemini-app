@@ -17,24 +17,27 @@ export interface VirtualStickState {
   active: boolean;
   /** Target throttle setting (-0.4..1.0). */
   throttle: number;
-  /** Active mode: COMBAT (agile dogfight) vs LANDING (precision roll/translation). */
+  /** Active mode: COMBAT (agile dogfight) vs LANDING (precision speed/sensitivity). */
   mode: FlightControlMode;
 }
 
 const DEADZONE = 0.085;
+/** Shared angular rotation speed (rad/s) of orbital starports and LANDING-mode roll-sync keys. */
+export const STATION_ROLL_RAD_PER_SEC = 0.32;
 
 /**
  * 6-DOF Mouse Virtual-Joystick + Keyboard Flight Controller for ALITE.
  *
  * - No Pointer Lock required (works cleanly in browser iframes & alongside UI).
  * - No middle mouse button required:
- *     Left Click  -> Fire lasers (handled in SystemView)
- *     Right Click -> Arm / launch missile (handled in SystemView)
+ *     Left Click   -> Fire lasers (handled in SystemView)
+ *     Right Click  -> Arm / launch missile (handled in SystemView)
  *     Scroll Wheel -> Fine throttle adjustment (-40%..100%)
+ * - Lateral strafe (Q/E) and vertical thrusters (R/F) are always available without rolling.
  * - Two flight modes toggled with Tab (or HUD button):
- *     COMBAT  -> Full agility pitch/yaw/roll + fast throttle
- *     LANDING -> Precision damped roll & micro-thrusters (R/F vertical, Q/E roll)
- *                designed for matching the Coriolis / Dodec / Icosaeder docking slot.
+ *     COMBAT  -> Full agility pitch/yaw/roll + fast throttle (A/D Roll, Q/E Strafe)
+ *     LANDING -> Precision damped speed, throttle & sensitivity for station docking
+ *                (optionally swaps A/D and Q/E when swapRollStrafeInLanding is ON).
  */
 class PlayerController3D {
   public visualRoll = 0;
@@ -72,6 +75,10 @@ class PlayerController3D {
 
   public getMode(): FlightControlMode {
     return this.mode;
+  }
+
+  public isRollStrafeSwapped(): boolean {
+    return this.mode === 'LANDING' && settingsService.getSettings().swapRollStrafeInLanding;
   }
 
   public setMode(nextMode: FlightControlMode) {
@@ -152,6 +159,7 @@ class PlayerController3D {
 
     const settings = settingsService.getSettings();
     const isLanding = this.mode === 'LANDING';
+    const swapKeys = isLanding && settings.swapRollStrafeInLanding;
     const sensitivity = settings.mouseSensitivity * (isLanding ? 0.42 : 1.0);
     const { topSpeedMultiplier, turnRateMultiplier } = physicsService3D.getPerformanceMultipliers();
 
@@ -167,7 +175,13 @@ class PlayerController3D {
       this.fullStop();
     }
 
-    // --- 2. Rotational Inputs (Mouse Virtual Joystick + Keyboard) ---
+    // --- 2. Key Assignment (Always separate Roll/Yaw vs Lateral Strafe; optionally swapped in Landing) ---
+    const turnLeft = swapKeys ? pressedKeys.has('q') : pressedKeys.has('a');
+    const turnRight = swapKeys ? pressedKeys.has('e') : pressedKeys.has('d');
+    const strafeLeft = swapKeys ? pressedKeys.has('a') : pressedKeys.has('q');
+    const strafeRight = swapKeys ? pressedKeys.has('d') : pressedKeys.has('e');
+
+    // --- 3. Rotational Inputs (Mouse Virtual Joystick + Keyboard) ---
     const stick = this.getVirtualStickState();
     const pitchSign = settings.invertPitch ? 1 : -1;
 
@@ -176,20 +190,20 @@ class PlayerController3D {
     let rollInput = 0;
 
     if (isLanding) {
-      // LANDING MODE: Mouse controls fine Pitch + Yaw; A/D & Q/E give precision Roll for slot matching!
+      // LANDING MODE: Mouse controls fine Pitch + Yaw; Roll keys match station spin exactly (hold to sync)
       yawInput = -stick.steerX * sensitivity * 0.85;
-      if (pressedKeys.has('a') || pressedKeys.has('q')) rollInput += 0.72;
-      if (pressedKeys.has('d') || pressedKeys.has('e')) rollInput -= 0.72;
+      if (turnLeft) rollInput += 1.0;
+      if (turnRight) rollInput -= 1.0;
     } else if (settings.mouseSteeringAxis === 'roll') {
-      // CLASSIC ELITE MODE: Mouse X rolls, Mouse Y pitches; A/D or Q/E yaws
+      // CLASSIC ELITE MODE: Mouse X rolls, Mouse Y pitches; turn keys yaw
       rollInput = -stick.steerX * sensitivity * 1.15;
-      if (pressedKeys.has('a') || pressedKeys.has('q')) yawInput += 0.9;
-      if (pressedKeys.has('d') || pressedKeys.has('e')) yawInput -= 0.9;
+      if (turnLeft) yawInput += 0.9;
+      if (turnRight) yawInput -= 0.9;
     } else {
-      // MODERN DOGFIGHT MODE: Mouse X yaws, Mouse Y pitches; A/D or Q/E rolls
+      // MODERN DOGFIGHT MODE: Mouse X yaws, Mouse Y pitches; turn keys roll
       yawInput = -stick.steerX * sensitivity;
-      if (pressedKeys.has('a') || pressedKeys.has('q')) rollInput += 1.0;
-      if (pressedKeys.has('d') || pressedKeys.has('e')) rollInput -= 1.0;
+      if (turnLeft) rollInput += 1.0;
+      if (turnRight) rollInput -= 1.0;
     }
 
     // Pure-Keyboard Arrow Key Fallback (always active for laptop/trackpad flight)
@@ -212,17 +226,24 @@ class PlayerController3D {
     // Visual subtle banking indicator (used for chase cam roll feel)
     this.visualRoll = THREE.MathUtils.lerp(this.visualRoll, -yawInput * 0.28, 0.12);
 
-    // Convert local Pitch (X), Yaw (Y), Roll (Z) rates to world angular velocity
+    // Convert local Pitch (X), Yaw (Y), Roll (Z) rates to world angular velocity.
+    // In LANDING mode, roll keys lock exactly to STATION_ROLL_RAD_PER_SEC (compensated for cannon-es
+    // per-substep angularDamping) so holding the roll key keeps the ship synced 1:1 with the station slot.
     const baseRadPerSec = THREE.MathUtils.degToRad(baseTurnDeg) * 1.45 * turnRateMultiplier;
+    const dampingComp = 1 / Math.pow(Math.max(0.01, 1 - shipBody.angularDamping), 1 / 60);
+    const localRollVel = isLanding
+      ? THREE.MathUtils.clamp(rollInput, -1, 1) * STATION_ROLL_RAD_PER_SEC * dampingComp
+      : rollInput * baseRadPerSec * 1.15;
+
     const localAngVel = new CANNON.Vec3(
       pitchInput * baseRadPerSec * 0.85,
       yawInput * baseRadPerSec * 0.85,
-      rollInput * baseRadPerSec * 1.15
+      localRollVel
     );
     const worldAngVel = shipBody.quaternion.vmult(localAngVel);
     shipBody.angularVelocity.copy(worldAngVel);
 
-    // --- 3. Linear Thrust + Docking Translation Thrusters (R/F vertical, Z/C-free lateral) ---
+    // --- 4. Linear Thrust + Always-Available 6-DOF Maneuvering Thrusters ---
     const localForward = new CANNON.Vec3(0, 0, -1);
     const localUp = new CANNON.Vec3(0, 1, 0);
     const localRight = new CANNON.Vec3(1, 0, 0);
@@ -238,7 +259,7 @@ class PlayerController3D {
     // while damping sideways drift so 3D space flight feels crisp and controllable.
     const desiredVel = worldForward.scale(targetForwardSpeed);
 
-    // Vertical & lateral maneuvering thrusters (R/F up/down; in Landing mode Shift+A/D or Z/G strafe)
+    // Vertical (R/F) & lateral (Q/E or A/D) maneuvering thrusters — always active, never roll
     const maneuverSpeed = isLanding ? 55 : 75;
     if (pressedKeys.has('r')) {
       desiredVel.vadd(worldUp.scale(maneuverSpeed), desiredVel);
@@ -246,9 +267,11 @@ class PlayerController3D {
     if (pressedKeys.has('f')) {
       desiredVel.vadd(worldUp.scale(-maneuverSpeed), desiredVel);
     }
-    if (isLanding && pressedKeys.has('shift')) {
-      if (pressedKeys.has('a')) desiredVel.vadd(worldRight.scale(-maneuverSpeed), desiredVel);
-      if (pressedKeys.has('d')) desiredVel.vadd(worldRight.scale(maneuverSpeed), desiredVel);
+    if (strafeLeft) {
+      desiredVel.vadd(worldRight.scale(-maneuverSpeed), desiredVel);
+    }
+    if (strafeRight) {
+      desiredVel.vadd(worldRight.scale(maneuverSpeed), desiredVel);
     }
 
     const responsiveness = isLanding ? 4.2 : 3.2;

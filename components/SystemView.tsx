@@ -8,7 +8,11 @@ import { ShipStatusPanel } from './ShipStatusPanel';
 import { FireIcon, SalvageIcon } from './icons';
 import { TargetInfoPanel } from './TargetInfoPanel';
 import { SystemViewHUD } from './SystemViewHUD';
-import { playerController3D, FlightControlMode } from '../services/playerController3D';
+import {
+  playerController3D,
+  FlightControlMode,
+  STATION_ROLL_RAD_PER_SEC,
+} from '../services/playerController3D';
 import {
   createShipMesh,
   createStationMesh,
@@ -16,7 +20,10 @@ import {
   createMissileMesh,
   disposeObject3D,
 } from '../utils/ship3d';
+import { getModelCatalogEntry } from '../data/shipMapping';
 import { planetStationGenerator } from '../src/game/procedural/PlanetStationGenerator';
+import { ShipEquipmentCapabilities } from '../services/stationService';
+import { settingsService } from '../services/settingsService';
 
 interface SystemViewProps {
   currentSystem: StarSystem;
@@ -45,6 +52,16 @@ interface SystemViewProps {
   activeMission?: import('../types').Mission | null;
   isFuelScooping?: boolean;
   hasDockingComputer?: boolean;
+  equipmentCaps: ShipEquipmentCapabilities;
+  isCloaked: boolean;
+  isEcmActive: boolean;
+  hasIncomingMissile: boolean;
+  onActivateEcm: () => void;
+  onActivateEnergyBomb: () => void;
+  onActivateRetroRockets: () => void;
+  onToggleCloak: () => void;
+  onActivateEscapeCapsule: () => void;
+  onJettisonCargo: (commodityName: string) => void;
   latestNotice?: { title: string; detail: string; kind: string } | null;
   flightMode: FlightControlMode;
   cameraMode: 'COCKPIT' | 'CHASE';
@@ -76,11 +93,12 @@ export function computeSlotRollMismatch(body: CANNON.Body, stationRollRad: numbe
  * Builds subtle rectangular holographic approach beacons extending along -Z
  * (between the planet and the station) matching the 3:1 horizontal docking slot.
  */
-function createDockingGuideCorridor(stationRadius: number): THREE.Group {
+function createDockingGuideCorridor(stationRadius: number, dockMouthDist?: number): THREE.Group {
   const guideGroup = new THREE.Group();
-  const baseW = stationRadius * 0.42;
-  const baseH = stationRadius * 0.14;
-  const distances = [-stationRadius * 0.95, -stationRadius * 1.48, -stationRadius * 2.1];
+  const baseW = stationRadius * 0.36;
+  const baseH = stationRadius * 0.12;
+  const mouth = dockMouthDist ?? stationRadius * 0.725;
+  const distances = [-mouth - 22, -mouth - 85, -mouth - 160];
 
   distances.forEach((zDist, idx) => {
     const scale = 1 + idx * 0.18;
@@ -128,6 +146,16 @@ const SystemView: React.FC<SystemViewProps> = (props) => {
     canDock,
     scoopableSalvage,
     missileStatus,
+    equipmentCaps,
+    isCloaked,
+    isEcmActive,
+    hasIncomingMissile,
+    onActivateEcm,
+    onActivateEnergyBomb,
+    onActivateRetroRockets,
+    onToggleCloak,
+    onActivateEscapeCapsule,
+    onJettisonCargo,
     flightMode,
     cameraMode,
     onToggleFlightMode,
@@ -157,7 +185,16 @@ const SystemView: React.FC<SystemViewProps> = (props) => {
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
 
   const [damageEffect, setDamageEffect] = useState<'hull' | 'shield' | null>(null);
+  const [swapInLanding, setSwapInLanding] = useState<boolean>(
+    () => settingsService.getSettings().swapRollStrafeInLanding
+  );
   const prevShipState = useRef(props.ship);
+
+  useEffect(() => {
+    return settingsService.subscribe(() => {
+      setSwapInLanding(settingsService.getSettings().swapRollStrafeInLanding);
+    });
+  }, []);
 
   const propsRef = useRef(props);
   useEffect(() => {
@@ -406,6 +443,7 @@ const SystemView: React.FC<SystemViewProps> = (props) => {
         currentSystem,
         shipBody: currentShipBody,
         cameraMode: activeCameraMode,
+        isCloaked: activeCloaked,
         cameraDirectionRef,
         onFireLaser: fireLaserFn,
         onManualDock: manualDockFn,
@@ -439,11 +477,31 @@ const SystemView: React.FC<SystemViewProps> = (props) => {
         }
         playerMeshRef.current.visible = activeCameraMode === 'CHASE';
 
+        // Cloaking Device translucent shimmer on player Chase hull
+        if (playerMeshRef.current.userData.cloakedApplied !== activeCloaked) {
+          playerMeshRef.current.userData.cloakedApplied = activeCloaked;
+          const thrusterGroup = playerMeshRef.current.userData.thruster as THREE.Group | null;
+          playerMeshRef.current.traverse((obj) => {
+            if (thrusterGroup && (obj === thrusterGroup || obj.parent === thrusterGroup)) return;
+            if ((obj as THREE.Mesh).isMesh) {
+              const m = (obj as THREE.Mesh).material;
+              const mats = Array.isArray(m) ? m : [m];
+              mats.forEach((mat) => {
+                if (mat) {
+                  mat.transparent = activeCloaked;
+                  mat.opacity = activeCloaked ? 0.24 : 1.0;
+                  mat.needsUpdate = true;
+                }
+              });
+            }
+          });
+        }
+
         const thruster = playerMeshRef.current.userData.thruster as THREE.Group | null;
         if (thruster) {
           const throttle = playerController3D.getThrottle();
           const isThrusting = throttle > 0.04;
-          thruster.visible = isThrusting && activeCameraMode === 'CHASE';
+          thruster.visible = isThrusting && activeCameraMode === 'CHASE' && !activeCloaked;
           if (thruster.visible) {
             const flicker = (0.72 + throttle * 0.55) + Math.sin(now * 0.045) * 0.14;
             thruster.scale.set(1, 1, flicker);
@@ -525,14 +583,17 @@ const SystemView: React.FC<SystemViewProps> = (props) => {
         let meshGroup = npcMeshes.current.get(npc.data.id);
 
         if (!meshGroup) {
-          const color = npc.data.isHostile
+          const isAsteroid = npc.data.type === 'Asteroid';
+          const color = isAsteroid
+            ? 0x94a3b8
+            : npc.data.isHostile
             ? 0xf43f5e
             : npc.data.type === 'Police'
             ? 0x3b82f6
             : 0x34d399;
           const { group, thruster } = createShipMesh(npc.data.shipType, color, {
             normalized: false,
-            thrustersActive: true,
+            thrustersActive: !isAsteroid,
           });
           group.userData.thruster = thruster;
           scene.add(group);
@@ -564,7 +625,7 @@ const SystemView: React.FC<SystemViewProps> = (props) => {
       });
 
       // 3. Sync Celestials (Rotating Coriolis/Dodec/Icosaeder Station + Sunlit Planet + Star)
-      stationRollRef.current = (stationRollRef.current + dt * 0.32) % (Math.PI * 2);
+      stationRollRef.current = (stationRollRef.current + dt * STATION_ROLL_RAD_PER_SEC) % (Math.PI * 2);
 
       const activeCelestialIds = new Set<string>();
       const stationTypeName = planetStationGenerator.getSystemProfile(currentSystem).primaryStation.type;
@@ -585,8 +646,11 @@ const SystemView: React.FC<SystemViewProps> = (props) => {
             stationInner.rotation.set(0, Math.PI, Math.PI / 2);
             group.add(stationInner);
 
+            const dockMouthDist = stationInner.userData.dockMouthDist ?? cel.data.radius * 0.725;
+            group.userData.dockMouthDist = dockMouthDist;
+
             // Rotating holographic rectangular approach corridor on -Z (between planet and station)
-            group.add(createDockingGuideCorridor(cel.data.radius));
+            group.add(createDockingGuideCorridor(cel.data.radius, dockMouthDist));
           } else if (cel.data.type === 'Planet') {
             const planetBody = new THREE.Mesh(
               new THREE.SphereGeometry(cel.data.radius, 48, 36),
@@ -654,22 +718,26 @@ const SystemView: React.FC<SystemViewProps> = (props) => {
           // Pure docking-axis spin matching authentic Elite / Alite docking slot rotation
           mesh.rotation.set(0, 0, stationRollRef.current);
 
-          // Optional nostalgic manual fly-in docking from the planet-facing corridor (-Z side):
-          // Approach from between planet and station (facing +Z), match roll, and glide into the slot!
+          // Nostalgic manual fly-in docking from the planet-facing corridor (-Z side):
+          // Require the spacecraft to glide past the glowing entrance mouth and into the
+          // docking bay cavity by at least its full hull length before engaging airlock capture.
           if (currentShipBody && !manualDockTriggeredRef.current) {
             const dx = currentShipBody.position.x - cel.data.position.x;
             const dy = currentShipBody.position.y - cel.data.position.y;
             const dz = currentShipBody.position.z - cel.data.position.z;
             const lateralDist = Math.hypot(dx, dy);
+            const dockMouthDist: number = mesh.userData.dockMouthDist ?? cel.data.radius * 0.725;
+            const shipLength = getModelCatalogEntry(currentShip.type).flightScale;
+            const requiredEntryZ = -dockMouthDist + Math.max(shipLength, 18);
 
-            if (dz < -cel.data.radius * 0.5 && dz > -cel.data.radius * 1.45 && lateralDist < 48) {
+            if (dz >= requiredEntryZ && dz < -5 && lateralDist < 24) {
               const shipForward = currentShipBody.quaternion.vmult(new CANNON.Vec3(0, 0, -1));
               const speed = currentShipBody.velocity.length();
               const rollMismatch = Math.abs(
                 computeSlotRollMismatch(currentShipBody, stationRollRef.current)
               );
 
-              if (shipForward.z > 0.78 && speed < 105 && rollMismatch < 0.38) {
+              if (shipForward.z > 0.72 && speed < 110 && rollMismatch < 0.42) {
                 manualDockTriggeredRef.current = true;
                 manualDockFn();
               }
@@ -698,7 +766,7 @@ const SystemView: React.FC<SystemViewProps> = (props) => {
           if (p.type === 'missile') {
             mesh = createMissileMesh(10);
           } else {
-            const boltColor = p.ownerId === 'player' ? 0x38f9ff : 0xff5533;
+            const boltColor = p.color ?? (p.ownerId.startsWith('player') ? 0x38f9ff : 0xff5533);
             const geo = new THREE.BoxGeometry(1.1, 1.1, 18);
             const mat = new THREE.MeshBasicMaterial({ color: boltColor });
             mesh = new THREE.Mesh(geo, mat);
@@ -760,18 +828,28 @@ const SystemView: React.FC<SystemViewProps> = (props) => {
         }
       });
 
-      // 6. Sync 3D Visual Effects (Explosions & Shield Impact Flashes)
+      // 6. Sync 3D Visual Effects (Explosions, Shield Hits, Energy Bomb & E.C.M. Waves)
       const activeEffectIds = new Set<string>();
       visualEffects.forEach((fx) => {
         activeEffectIds.add(fx.id);
         let fxMesh = effectMeshes.current.get(fx.id);
 
         if (!fxMesh) {
-          const geo = new THREE.SphereGeometry(1, 14, 10);
+          const isWave = fx.type === 'energy_bomb' || fx.type === 'ecm_pulse';
+          const geo = new THREE.SphereGeometry(1, isWave ? 20 : 14, isWave ? 14 : 10);
+          const color =
+            fx.type === 'energy_bomb'
+              ? 0xfef08a
+              : fx.type === 'ecm_pulse'
+              ? 0x22d3ee
+              : fx.type === 'explosion'
+              ? 0xff7a2f
+              : 0x38bdf8;
           const mat = new THREE.MeshBasicMaterial({
-            color: fx.type === 'explosion' ? 0xff7a2f : 0x38bdf8,
+            color,
             transparent: true,
-            opacity: 0.85,
+            opacity: isWave ? 0.72 : 0.85,
+            wireframe: isWave,
             blending: THREE.AdditiveBlending,
             depthWrite: false,
           });
@@ -780,12 +858,20 @@ const SystemView: React.FC<SystemViewProps> = (props) => {
           effectMeshes.current.set(fx.id, fxMesh);
         }
 
-        const progress = THREE.MathUtils.clamp(1 - fx.remainingLife / Math.max(1, fx.initialLife), 0, 1);
-        const radius = Math.max(2, fx.maxRadius * (0.25 + progress * 0.95));
+        const progress = THREE.MathUtils.clamp(1 - fx.remainingLife / Math.max(1, fx.maxLife), 0, 1);
+        const radius = Math.max(2, fx.maxSize * (0.2 + progress * 0.9));
         fxMesh.position.set(fx.position.x, fx.position.y, fx.position.z);
         fxMesh.scale.setScalar(radius);
         const mat = fxMesh.material as THREE.MeshBasicMaterial;
-        mat.opacity = Math.max(0, (1 - progress) * (fx.type === 'explosion' ? 0.9 : 0.65));
+        const baseOpacity =
+          fx.type === 'energy_bomb'
+            ? 0.95
+            : fx.type === 'ecm_pulse'
+            ? 0.75
+            : fx.type === 'explosion'
+            ? 0.9
+            : 0.65;
+        mat.opacity = Math.max(0, (1 - progress) * baseOpacity);
       });
 
       effectMeshes.current.forEach((mesh, id) => {
@@ -996,7 +1082,14 @@ const SystemView: React.FC<SystemViewProps> = (props) => {
               <b className="text-cyan-300">Mouse:</b> Pitch &amp; Steer (Virtual Stick)
             </p>
             <p>
-              <b className="text-cyan-300">A/D or Q/E:</b> Precision Roll (Match Slot)
+              <b className="text-cyan-300">
+                {flightMode === 'LANDING' && swapInLanding ? 'Q / E:' : 'A / D:'}
+              </b>{' '}
+              Roll (Match Slot) •{' '}
+              <b className="text-emerald-300">
+                {flightMode === 'LANDING' && swapInLanding ? 'A / D:' : 'Q / E:'}
+              </b>{' '}
+              Strafe
             </p>
             <p>
               <b className="text-cyan-300">W/S or Wheel:</b> Throttle • <b className="text-cyan-300">X:</b> Stop
@@ -1008,11 +1101,16 @@ const SystemView: React.FC<SystemViewProps> = (props) => {
               <b className="text-cyan-300">L-Click / Space:</b> Lasers • <b className="text-orange-300">R-Click:</b> Missile
             </p>
             <p>
-              <b className="text-emerald-300">Tab:</b> Combat/Landing • <b className="text-cyan-300">V:</b> Cam •{' '}
-              <b className="text-emerald-300">C:</b> Quick Dock
+              <b className="text-emerald-300">Tab:</b> Combat/Landing{swapInLanding ? ' (Swap A/D↔Q/E)' : ''} •{' '}
+              <b className="text-cyan-300">V:</b> Cam • <b className="text-emerald-300">C:</b> Dock
             </p>
             <p>
               <b className="text-cyan-300">T:</b> Target • <b className="text-cyan-300">1/2/3:</b> SYS/ENG/WEP Pips
+            </p>
+            <p>
+              <b className="text-amber-300">G:</b> E.C.M. • <b className="text-amber-300">B:</b> E-Bomb •{' '}
+              <b className="text-amber-300">H:</b> Retros • <b className="text-cyan-300">K:</b> Cloak •{' '}
+              <b className="text-red-300">J:</b> Eject
             </p>
           </div>
           <div className="grid grid-cols-2 gap-2 pt-2">
@@ -1045,6 +1143,126 @@ const SystemView: React.FC<SystemViewProps> = (props) => {
             </button>
           </div>
         </div>
+
+        {/* Alite Tactical Equipment Deck */}
+        {(equipmentCaps.ecmCapable ||
+          equipmentCaps.energyBomb ||
+          equipmentCaps.retroRocketsCharges > 0 ||
+          equipmentCaps.cloakingDevice ||
+          equipmentCaps.escapeCapsule ||
+          equipmentCaps.ecmJammer ||
+          equipmentCaps.hasMiningLaser ||
+          equipmentCaps.fuelScoopRate > 0 ||
+          equipmentCaps.energyRechargeMultiplier > 1) && (
+          <div className="bg-slate-800/50 p-3.5 rounded-lg border border-slate-700 space-y-2">
+            <div className="flex items-center justify-between border-b border-cyan-400/20 pb-1.5">
+              <h3 className="font-orbitron text-xs text-cyan-300">TACTICAL SYSTEMS</h3>
+              <span className="text-[10px] font-mono text-slate-400">
+                {equipmentCaps.energyRechargeMultiplier > 1
+                  ? `EU ${equipmentCaps.energyRechargeMultiplier.toFixed(1)}x`
+                  : 'STD BUS'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              {equipmentCaps.ecmCapable && (
+                <button
+                  onClick={onActivateEcm}
+                  className={`py-1.5 px-2 rounded text-[11px] font-orbitron font-bold border transition ${
+                    hasIncomingMissile
+                      ? 'bg-red-600 hover:bg-red-500 border-red-300 text-white animate-pulse'
+                      : isEcmActive
+                      ? 'bg-cyan-600 border-cyan-300 text-white'
+                      : 'bg-cyan-950/70 hover:bg-cyan-800/80 border-cyan-500/50 text-cyan-200'
+                  }`}
+                >
+                  E.C.M. [G]
+                </button>
+              )}
+
+              {equipmentCaps.energyBomb && (
+                <button
+                  onClick={onActivateEnergyBomb}
+                  className="py-1.5 px-2 rounded text-[11px] font-orbitron font-bold border bg-amber-700/80 hover:bg-amber-600 border-amber-400 text-amber-50 transition"
+                >
+                  E-Bomb [B]
+                </button>
+              )}
+
+              {equipmentCaps.retroRocketsCharges > 0 && (
+                <button
+                  onClick={onActivateRetroRockets}
+                  className="py-1.5 px-2 rounded text-[11px] font-orbitron font-bold border bg-orange-950/80 hover:bg-orange-800/80 border-orange-400/60 text-orange-200 transition"
+                >
+                  Retros [H] ({equipmentCaps.retroRocketsCharges})
+                </button>
+              )}
+
+              {equipmentCaps.cloakingDevice && (
+                <button
+                  onClick={onToggleCloak}
+                  className={`py-1.5 px-2 rounded text-[11px] font-orbitron font-bold border transition ${
+                    isCloaked
+                      ? 'bg-indigo-600 hover:bg-indigo-500 border-cyan-300 text-white'
+                      : 'bg-indigo-950/80 hover:bg-indigo-800/80 border-indigo-400/60 text-indigo-200'
+                  }`}
+                >
+                  {isCloaked ? 'Cloak ON [K]' : 'Cloak [K]'}
+                </button>
+              )}
+
+              {equipmentCaps.escapeCapsule && (
+                <button
+                  onClick={onActivateEscapeCapsule}
+                  className="col-span-2 py-1.5 px-2 rounded text-[11px] font-orbitron font-bold border bg-red-950/80 hover:bg-red-800/90 border-red-500/60 text-red-200 transition"
+                >
+                  Eject Escape Capsule [J]
+                </button>
+              )}
+            </div>
+
+            {(equipmentCaps.ecmJammer || equipmentCaps.hasMiningLaser || equipmentCaps.fuelScoopRate > 0) && (
+              <div className="flex flex-wrap gap-1 pt-0.5 font-mono text-[10px]">
+                {equipmentCaps.ecmJammer && (
+                  <span className="px-1.5 py-0.5 rounded bg-purple-950/80 border border-purple-400/50 text-purple-200">
+                    ECM JAMMER
+                  </span>
+                )}
+                {equipmentCaps.hasMiningLaser && (
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-950/80 border border-emerald-400/50 text-emerald-200">
+                    MINING LASER
+                  </span>
+                )}
+                {equipmentCaps.fuelScoopRate > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-950/80 border border-amber-400/50 text-amber-200">
+                    SCOOP ONLINE
+                  </span>
+                )}
+              </div>
+            )}
+
+            {equipmentCaps.fuelScoopRate > 0 && ship.cargo.length > 0 && (
+              <div className="pt-1.5 border-t border-slate-700/70 space-y-1">
+                <p className="text-[10px] font-mono text-slate-400">Fuel Scoop Chute — Jettison 1u:</p>
+                <div className="space-y-1 max-h-24 overflow-y-auto pr-0.5">
+                  {ship.cargo.map(c => (
+                    <div key={c.name} className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-mono text-slate-300 truncate">
+                        {c.name} ({c.quantity})
+                      </span>
+                      <button
+                        onClick={() => onJettisonCargo(c.name)}
+                        className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-700 hover:bg-amber-700 text-slate-200 border border-slate-500 transition shrink-0"
+                      >
+                        Jettison
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </aside>
     </div>
   );

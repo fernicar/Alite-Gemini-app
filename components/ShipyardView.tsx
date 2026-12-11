@@ -73,7 +73,7 @@ const ShipyardView: React.FC<{
   const handlePurchase = () => {
     if (!selectedShip) return;
 
-    const result = shipyardService.purchaseShip(selectedShip);
+    const result = shipyardService.purchaseShip(selectedShip, currentSystem);
 
     if (result.success) {
       audioService.playBuySound();

@@ -7,6 +7,7 @@ import { salvageService } from './SalvageService';
 import { missionService } from './missionService';
 import { commanderService } from './commanderService';
 import { getShipEquipmentCapabilities } from './stationService';
+import { getCommodityByName } from '../data/commodities';
 
 export interface DamageResult {
   targetId: string;
@@ -18,9 +19,11 @@ export interface DamageResult {
 class DamageService {
   private destructionSubscribers: ((result: DamageResult) => void)[] = [];
   private currentSystemId: number = 0;
+  private currentSystemName: string = 'Deep Space';
 
-  public setCurrentSystemId(id: number) {
+  public setCurrentSystemId(id: number, name?: string) {
     this.currentSystemId = id;
+    if (name) this.currentSystemName = name;
   }
 
   public onTargetDestroyed(callback: (result: DamageResult) => void): () => void {
@@ -34,6 +37,101 @@ class DamageService {
     this.destructionSubscribers.forEach(cb => cb(result));
   }
 
+  private handleNpcDestruction(destroyedNpc: NPC, hitByPlayer: boolean, minedByMiningLaser: boolean) {
+    if (destroyedNpc.type === 'Asteroid') {
+      // Asteroids fragment into scoopable minerals; Mining Lasers yield rich canisters per Alite lore
+      const orePool = minedByMiningLaser
+        ? ['Minerals', 'Alloys', 'Gold', 'Platinum', 'Precious Metals', 'Radioactives']
+        : ['Minerals', 'Ore'];
+      const canisterCount = minedByMiningLaser ? 2 : 1;
+      for (let i = 0; i < canisterCount; i++) {
+        const ore = orePool[Math.floor(Math.random() * orePool.length)];
+        const commodity = getCommodityByName(ore);
+        salvageService.spawnSalvage(
+          {
+            x: destroyedNpc.position.x + (Math.random() - 0.5) * 45,
+            y: destroyedNpc.position.y + (Math.random() - 0.5) * 25,
+            z: destroyedNpc.position.z + (Math.random() - 0.5) * 45,
+          },
+          {
+            name: ore,
+            quantity: minedByMiningLaser ? Math.ceil(Math.random() * 2) + 1 : 1,
+            weight: commodity?.weight ?? 1,
+          }
+        );
+      }
+      aiService.removeNpc(destroyedNpc.id);
+      return;
+    }
+
+    const salvagePool = ['Minerals', 'Machine Parts', 'Alloys', 'Luxury Goods', 'Gold', 'Furs', 'Alien Items'];
+    const droppedGood =
+      destroyedNpc.type === 'Pirate'
+        ? salvagePool[Math.floor(Math.random() * salvagePool.length)]
+        : 'Food Rations';
+    const commodity = getCommodityByName(droppedGood);
+
+    salvageService.spawnSalvage(destroyedNpc.position, {
+      name: droppedGood,
+      quantity: Math.ceil(Math.random() * 3),
+      weight: commodity?.weight ?? 1,
+    });
+
+    aiService.removeNpc(destroyedNpc.id);
+
+    if (hitByPlayer) {
+      const isSpecial =
+        destroyedNpc.name?.toLowerCase().includes('constrictor') ||
+        (destroyedNpc.bounty ?? 0) >= 1500;
+      commanderService.recordKill(destroyedNpc.type, destroyedNpc.bounty || 350, isSpecial, {
+        systemId: this.currentSystemId,
+        systemName: this.currentSystemName,
+        targetName: destroyedNpc.name,
+        shipType: destroyedNpc.shipType,
+      });
+    }
+
+    missionService.onNpcDestroyed(destroyedNpc, this.currentSystemId);
+  }
+
+  /**
+   * Canonical Alite Medusa Pandora Energy Bomb blast: obliterates nearby ships,
+   * asteroids, and missiles within blast radius.
+   */
+  public applyEnergyBombBlast(
+    origin: { x: number; y: number; z: number },
+    radius: number = 4500
+  ): { shipsDestroyed: number; asteroidsDestroyed: number } {
+    const npcs = [...aiService.getNpcs()];
+    let shipsDestroyed = 0;
+    let asteroidsDestroyed = 0;
+
+    const radiusSq = radius * radius;
+    for (const npc of npcs) {
+      const dx = npc.position.x - origin.x;
+      const dy = npc.position.y - origin.y;
+      const dz = npc.position.z - origin.z;
+      if (dx * dx + dy * dy + dz * dz > radiusSq) continue;
+
+      // In Alite, Energy Bomb destroys hostiles and asteroids in vicinity (sparing peaceful friendlies unless already hostile)
+      if (!npc.isHostile && npc.type !== 'Asteroid') continue;
+
+      effectsService.createExplosion(npc.position, 'large');
+      this.handleNpcDestruction(npc, true, false);
+      if (npc.type === 'Asteroid') asteroidsDestroyed += 1;
+      else shipsDestroyed += 1;
+
+      this.notifyDestruction({
+        targetId: npc.id,
+        destroyed: true,
+        damage: 999,
+        isPlayer: false,
+      });
+    }
+
+    return { shipsDestroyed, asteroidsDestroyed };
+  }
+
   public processCollision(projectile: Projectile, target: Ship | NPC): DamageResult {
     const isPlayer = !('aiState' in target);
     const playerShip = playerShipService.getShip();
@@ -41,9 +139,10 @@ class DamageService {
 
     if (!isPlayer) {
       const freshNpc = aiService.getNpcs().find(n => n.id === target.id);
-      if (freshNpc) {
-        actualTarget = freshNpc;
+      if (!freshNpc) {
+        return { targetId: target.id, destroyed: false, damage: 0, isPlayer: false };
       }
+      actualTarget = freshNpc;
     } else {
       actualTarget = playerShip;
     }
@@ -70,8 +169,14 @@ class DamageService {
       audioService.playHullImpactSound(isPlayer, spatial);
     }
 
-    // E.C.M. countermeasure cuts incoming missile damage in half for player
     let damage = projectile.damage;
+
+    // Mining laser deals 3x fragmentation damage against Asteroids
+    if (!isPlayer && (actualTarget as NPC).type === 'Asteroid' && projectile.isMining) {
+      damage = Math.round(damage * 3);
+    }
+
+    // Passive E.C.M. countermeasure mitigation if an incoming missile impacts player
     if (isPlayer && projectile.type === 'missile') {
       const caps = getShipEquipmentCapabilities(playerShip);
       if (caps.ecmCapable) {
@@ -103,7 +208,7 @@ class DamageService {
       let newAiState = npc.aiState;
       let newTargetId = npc.targetId;
 
-      if (hitByPlayer) {
+      if (hitByPlayer && npc.type !== 'Asteroid') {
         // Assault citation if player attacks non-hostile Trader or Police
         if (!npc.isHostile && (npc.type === 'Trader' || npc.type === 'Police')) {
           commanderService.addOffense(
@@ -125,7 +230,7 @@ class DamageService {
         ...npc,
         hull: currentHull,
         shields: currentShields,
-        isHostile: hitByPlayer ? true : npc.isHostile,
+        isHostile: npc.type === 'Asteroid' ? false : hitByPlayer ? true : npc.isHostile,
         aiState: newAiState,
         targetId: newTargetId,
       };
@@ -140,29 +245,11 @@ class DamageService {
       audioService.playExplosionSound('large', spatial);
 
       if (!isPlayer) {
-        const destroyedNpc = actualTarget as NPC;
-        const salvagePool = ['Minerals', 'Machine Parts', 'Alloys', 'Luxury Goods'];
-        const droppedGood =
-          destroyedNpc.type === 'Pirate'
-            ? salvagePool[Math.floor(Math.random() * salvagePool.length)]
-            : 'Food Rations';
-
-        salvageService.spawnSalvage(destroyedNpc.position, {
-          name: droppedGood,
-          quantity: Math.ceil(Math.random() * 3),
-          weight: 1,
-        });
-
-        aiService.removeNpc(destroyedNpc.id);
-
-        if (hitByPlayer) {
-          const isSpecial =
-            destroyedNpc.name?.toLowerCase().includes('constrictor') ||
-            (destroyedNpc.bounty ?? 0) >= 1500;
-          commanderService.recordKill(destroyedNpc.type, destroyedNpc.bounty || 350, isSpecial);
-        }
-
-        missionService.onNpcDestroyed(destroyedNpc, this.currentSystemId);
+        this.handleNpcDestruction(
+          actualTarget as NPC,
+          hitByPlayer,
+          Boolean(projectile.isMining)
+        );
       }
 
       result.destroyed = true;

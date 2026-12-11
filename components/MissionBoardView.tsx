@@ -54,7 +54,7 @@ const MissionBoardView: React.FC<{
 
   const handleAbandon = () => {
     audioService.playSellSound();
-    const result = missionService.abandonMission();
+    const result = missionService.abandonMission(currentSystem);
     setConfirmAbandon(false);
     setFeedback({ ok: result.success, text: result.message });
   };

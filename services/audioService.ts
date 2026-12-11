@@ -1002,6 +1002,147 @@ class AudioService {
     lfo.stop(start + duration + 0.02);
   }
 
+  public playIncomingMissileAlarm(): void {
+    if (!this.canTrigger('incoming_missile', 900)) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    [0, 0.14, 0.28].forEach((offset) => {
+      this.scheduleTone(ctx, 'ui', {
+        type: 'square',
+        freqStart: 1240,
+        freqEnd: 880,
+        startOffset: offset,
+        duration: 0.095,
+        attack: 0.004,
+        peakGain: 0.16,
+        filterFreq: 2400,
+        reverb: 0.15,
+      });
+    });
+  }
+
+  public playEnergyBombSound(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    // Massive resonant plasma shockwave + sub-drop
+    this.scheduleTone(ctx, 'sfx', {
+      type: 'sawtooth',
+      freqStart: 420,
+      freqEnd: 28,
+      duration: 1.65,
+      attack: 0.01,
+      peakGain: 0.45,
+      filterFreq: 1600,
+      reverb: 0.55,
+    });
+    this.scheduleTone(ctx, 'sfx', {
+      type: 'sine',
+      freqStart: 1280,
+      freqEnd: 90,
+      duration: 1.1,
+      attack: 0.01,
+      peakGain: 0.28,
+      reverb: 0.5,
+    });
+    this.scheduleNoise(ctx, 'sfx', {
+      color: 'white',
+      duration: 1.4,
+      attack: 0.008,
+      peakGain: 0.42,
+      filterType: 'bandpass',
+      freqStart: 2800,
+      freqEnd: 180,
+      q: 0.8,
+      distort: true,
+      reverb: 0.55,
+    });
+  }
+
+  public playRetroRocketsSound(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    // Instant high-impulse reverse ion burn
+    this.scheduleTone(ctx, 'sfx', {
+      type: 'sawtooth',
+      freqStart: 280,
+      freqEnd: 65,
+      duration: 0.55,
+      attack: 0.008,
+      peakGain: 0.34,
+      filterFreq: 950,
+      reverb: 0.25,
+    });
+    this.scheduleNoise(ctx, 'sfx', {
+      color: 'white',
+      duration: 0.65,
+      attack: 0.01,
+      peakGain: 0.36,
+      filterType: 'bandpass',
+      freqStart: 2200,
+      freqEnd: 420,
+      q: 1.0,
+      distort: true,
+      reverb: 0.28,
+    });
+  }
+
+  public playCloakToggleSound(active: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    this.scheduleTone(ctx, 'ui', {
+      type: 'sine',
+      freqStart: active ? 840 : 280,
+      freqEnd: active ? 240 : 780,
+      duration: 0.35,
+      attack: 0.02,
+      peakGain: 0.2,
+      reverb: 0.42,
+    });
+    this.scheduleTone(ctx, 'ui', {
+      type: 'triangle',
+      freqStart: active ? 1680 : 520,
+      freqEnd: active ? 460 : 1440,
+      startOffset: 0.03,
+      duration: 0.3,
+      attack: 0.02,
+      peakGain: 0.1,
+      reverb: 0.35,
+    });
+  }
+
+  public playEscapeCapsuleSound(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    // Explosive canopy separation + rescue beacon chirp
+    this.scheduleNoise(ctx, 'sfx', {
+      color: 'brown',
+      duration: 0.6,
+      attack: 0.005,
+      peakGain: 0.4,
+      filterType: 'lowpass',
+      freqStart: 1600,
+      freqEnd: 220,
+      distort: true,
+      reverb: 0.35,
+    });
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+      this.scheduleTone(ctx, 'ui', {
+        type: 'sine',
+        freqStart: freq,
+        startOffset: 0.25 + idx * 0.11,
+        duration: 0.22,
+        attack: 0.01,
+        peakGain: 0.16,
+        reverb: 0.35,
+      });
+    });
+  }
+
   public playExplosionSound(size: 'small' | 'large' = 'large', spatial?: SpatialHint): void {
     if (!this.canTrigger('explosion', 90)) return;
     const ctx = this.ensureContext();

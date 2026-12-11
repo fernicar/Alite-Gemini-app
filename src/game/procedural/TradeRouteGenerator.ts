@@ -120,11 +120,11 @@ export class TradeRouteGenerator {
   }
 
   private getRecommendedGoods(a: StarSystem, b: StarSystem, type: TradeRouteType): string[] {
-    if (type === TradeRouteType.SMUGGLER) return ['Narcotics', 'Hand Weapons', 'Battle Armor'];
+    if (type === TradeRouteType.SMUGGLER) return ['Narcotics', 'Hand Weapons', 'Slaves', 'Battle Armor'];
     if (type === TradeRouteType.TECH_CORRIDOR) return ['Computers', 'Microchips', 'AI Cores', 'Robots'];
-    if (type === TradeRouteType.LUXURY) return ['Luxury Goods', 'Liquor', 'Precious Stones'];
-    if (type === TradeRouteType.BULK_CARGO) return ['Minerals', 'Ore', 'Metals', 'Machinery'];
-    if (a.economy === 'Agricultural' || b.economy === 'Agricultural') return ['Food Cartridges', 'Grain', 'Machinery'];
+    if (type === TradeRouteType.LUXURY) return ['Luxury Goods', 'Liquor', 'Furs', 'Gem-stones'];
+    if (type === TradeRouteType.BULK_CARGO) return ['Minerals', 'Ore', 'Alloys', 'Machinery'];
+    if (a.economy === 'Agricultural' || b.economy === 'Agricultural') return ['Food Rations', 'Grain', 'Textiles', 'Machinery'];
     return ['Food Rations', 'Polymers', 'Machine Parts'];
   }
 

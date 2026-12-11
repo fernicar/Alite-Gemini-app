@@ -36,6 +36,9 @@ import { missionService } from './services/missionService';
 import { persistenceService } from './services/persistenceService';
 import { commanderService, CommanderEventNotice } from './services/commanderService';
 import { getShipEquipmentCapabilities } from './services/stationService';
+import { shipyardService } from './services/shipyardService';
+import { ledgerService } from './services/ledgerService';
+import { getCommodityByName } from './data/commodities';
 import { Modal } from './components/Modal';
 import * as CANNON from 'cannon-es';
 import * as THREE from 'three';
@@ -191,6 +194,11 @@ const App: React.FC = () => {
   const [missileStatus, setMissileStatus] = useState<'unarmed' | 'armed' | 'locked'>('unarmed');
   const [flightMode, setFlightMode] = useState<FlightControlMode>(() => playerController3D.getMode());
   const [cameraMode, setCameraMode] = useState<'COCKPIT' | 'CHASE'>('COCKPIT');
+  const [isCloaked, setIsCloaked] = useState<boolean>(() => playerShipService.isCloaked());
+  const [isEcmActive, setIsEcmActive] = useState<boolean>(false);
+  const [hasIncomingMissile, setHasIncomingMissile] = useState<boolean>(false);
+  const ecmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const escapeTriggeredRef = useRef<boolean>(false);
 
   const [npcs, setNpcs] = useState<NpcEntity[]>([]);
   const npcsRef = useRef<NpcEntity[]>([]);
@@ -254,12 +262,16 @@ const App: React.FC = () => {
   useEffect(() => {
     if (view === 'SYSTEM') {
       audioService.setAmbienceMode('space');
+      escapeTriggeredRef.current = false;
     } else if (view === 'HYPERSPACE') {
       audioService.setAmbienceMode('hyperspace');
+      playerShipService.setCloaked(false);
     } else if (view === 'START' || view === 'GAME_OVER') {
       audioService.setAmbienceMode('none');
+      playerShipService.setCloaked(false);
     } else {
       audioService.setAmbienceMode('docked');
+      playerShipService.setCloaked(false);
     }
   }, [view]);
 
@@ -267,6 +279,9 @@ const App: React.FC = () => {
   useEffect(() => {
     const unsubShip = playerShipService.subscribe(() => {
       setShip(playerShipService.getShip());
+      const cloakedNow = playerShipService.isCloaked();
+      setIsCloaked(cloakedNow);
+      physicsService3D.setPlayerCloaked(cloakedNow);
     });
     const unsubCommander = commanderService.subscribe(() => {
       setCommander({ ...commanderService.getCommander() });
@@ -297,7 +312,7 @@ const App: React.FC = () => {
   }, [latestNotice]);
 
   useEffect(() => {
-    damageService.setCurrentSystemId(currentSystem.id);
+    damageService.setCurrentSystemId(currentSystem.id, currentSystem.name);
     commanderService.recordSystemVisit(currentSystem.galaxyIndex ?? galaxyIndex, currentSystem.id);
 
     const unsubMission = missionService.subscribe(() => {
@@ -311,10 +326,12 @@ const App: React.FC = () => {
     return unsubMission;
   }, [currentSystem, galaxyIndex, view]);
 
-  // 2D Plane System Flight Lifecycle
+  // 3D System Flight Lifecycle
   useEffect(() => {
     if (view !== 'SYSTEM') {
       setIsFuelScooping(false);
+      setHasIncomingMissile(false);
+      setIsEcmActive(false);
       return;
     }
 
@@ -388,7 +405,6 @@ const App: React.FC = () => {
     const initialYawRad = 0;
 
     if (systemEntryMode === 'UNDOCK') {
-      // Launch straight out of the station's planet-facing (-Z) docking bay toward the planet
       currentShip.position = {
         x: stationPos.x,
         y: stationPos.y,
@@ -396,7 +412,6 @@ const App: React.FC = () => {
       };
       currentShip.velocity = { x: 0, y: 0, z: -58 };
     } else {
-      // Emerge from Witchspace looking straight toward the station & planet
       currentShip.position = { x: 0, y: 0, z: 0 };
       currentShip.velocity = { x: 0, y: 0, z: -48 };
     }
@@ -486,6 +501,9 @@ const App: React.FC = () => {
 
   const handleHyperspaceComplete = useCallback(() => {
     if (pendingGalaxyJump) {
+      // Per canonical Alite lore, Galactic Hyperdrive is single-use and consumed on jump
+      shipyardService.consumeEquipment(item => Boolean(item.stats.galacticJump));
+
       setGalaxyIndex(pendingGalaxyJump.galaxyIndex);
       commanderService.setGalaxyIndex(pendingGalaxyJump.galaxyIndex);
       setCurrentSystem(pendingGalaxyJump.system);
@@ -493,6 +511,13 @@ const App: React.FC = () => {
       setPendingGalaxyJump(null);
       setSystemEntryMode('JUMP');
       setView('SYSTEM');
+      setLatestNotice({
+        id: `galjump_${Date.now()}`,
+        kind: 'achievement',
+        title: `Entered ${GALAXY_NAMES[pendingGalaxyJump.galaxyIndex] || `Galaxy ${pendingGalaxyJump.galaxyIndex + 1}`}`,
+        detail: 'Single-use Galactic Hyperdrive expended during intergalactic transit.',
+        timestamp: Date.now(),
+      });
       persistenceService.save(playerShipService.getShip(), pendingGalaxyJump.system, true);
       return;
     }
@@ -531,29 +556,37 @@ const App: React.FC = () => {
     weaponService.firePlayerWeapons();
   }, []);
 
+  const launchLockedMissile = useCallback(() => {
+    if (!target) return;
+    const launch = playerShipService.fireMissile();
+    if (launch.fired) {
+      physicsService3D.fireProjectile(
+        ship.id,
+        launch.damage,
+        480,
+        'missile',
+        target.entity.data.id,
+        undefined,
+        { ecmResistant: equipmentCapsRef.current.ecmJammer }
+      );
+      audioService.playMissileLaunchSound();
+      setMissileStatus('unarmed');
+    }
+  }, [ship.id, target]);
+
   const handleFire = useCallback(() => {
     if (missileStatus === 'locked') {
-      if (target && playerShipService.fireMissile()) {
-        const missileDamage = 55;
-        physicsService3D.fireProjectile(ship.id, missileDamage, 480, 'missile', target.entity.data.id);
-        audioService.playMissileLaunchSound();
-        setMissileStatus('unarmed');
-      }
+      launchLockedMissile();
     } else if (missileStatus === 'armed') {
       setMissileStatus('unarmed');
     } else {
       weaponService.firePlayerWeapons();
     }
-  }, [ship, target, missileStatus]);
+  }, [missileStatus, launchLockedMissile]);
 
   const handleRightClickMissile = useCallback(() => {
     if (missileStatus === 'locked') {
-      if (target && playerShipService.fireMissile()) {
-        const missileDamage = 55;
-        physicsService3D.fireProjectile(ship.id, missileDamage, 480, 'missile', target.entity.data.id);
-        audioService.playMissileLaunchSound();
-        setMissileStatus('unarmed');
-      }
+      launchLockedMissile();
       return;
     }
 
@@ -562,7 +595,6 @@ const App: React.FC = () => {
       return;
     }
 
-    // If no target selected yet, grab nearest hostile/NPC automatically so Right-Click feels instant
     if (!target && targetables.length > 0 && shipBodyRef.current) {
       let best = targetables[0];
       let bestDist = Infinity;
@@ -587,7 +619,234 @@ const App: React.FC = () => {
       setMissileStatus('armed');
       audioService.playMissileArmSound();
     }
-  }, [missileStatus, ship.id, ship.missiles, target, targetables]);
+  }, [missileStatus, launchLockedMissile, ship.missiles, target, targetables]);
+
+  // --- Canonical Alite Tactical Equipment Handlers ---
+
+  const handleActivateEcm = useCallback(() => {
+    const liveShip = playerShipService.getShip();
+    const caps = getShipEquipmentCapabilities(liveShip);
+    if (!caps.ecmCapable) {
+      audioService.playWeaponEmptySound();
+      setLatestNotice({
+        id: `no_ecm_${Date.now()}`,
+        kind: 'legal',
+        title: 'No E.C.M. Fitted',
+        detail: 'Install a 1A E.C.M. System in Outfitting (TL 2+).',
+        timestamp: Date.now(),
+      });
+      return;
+    }
+    if (liveShip.energy < 2.0) {
+      audioService.playWeaponEmptySound();
+      setLatestNotice({
+        id: `ecm_energy_${Date.now()}`,
+        kind: 'legal',
+        title: 'Insufficient Energy',
+        detail: 'E.C.M. pulse requires 2.0 capacitor energy.',
+        timestamp: Date.now(),
+      });
+      return;
+    }
+
+    playerShipService.useEnergy(2.0);
+    audioService.playEcmPulseSound();
+
+    const origin = shipBodyRef.current ? shipBodyRef.current.position : liveShip.position;
+    effectsService.createEcmPulseWave(origin);
+    const { destroyedPositions } = physicsService3D.destroyMissilesInRadius(origin, 2600, true);
+    destroyedPositions.forEach(pos => effectsService.createExplosion(pos, 'small'));
+    if (destroyedPositions.length > 0) {
+      audioService.playExplosionSound('small');
+    }
+
+    setIsEcmActive(true);
+    if (ecmTimerRef.current) clearTimeout(ecmTimerRef.current);
+    ecmTimerRef.current = setTimeout(() => setIsEcmActive(false), 2400);
+
+    setLatestNotice({
+      id: `ecm_${Date.now()}`,
+      kind: 'bounty',
+      title: 'E.C.M. Pulse Broadcast',
+      detail:
+        destroyedPositions.length > 0
+          ? `Neutralized ${destroyedPositions.length} active missile${destroyedPositions.length > 1 ? 's' : ''} in vicinity!`
+          : 'Countermeasure wave emitted — airspace clear of missiles.',
+      timestamp: Date.now(),
+    });
+  }, []);
+
+  const handleActivateEnergyBomb = useCallback(() => {
+    const liveShip = playerShipService.getShip();
+    const caps = getShipEquipmentCapabilities(liveShip);
+    if (!caps.energyBomb) {
+      audioService.playWeaponEmptySound();
+      return;
+    }
+
+    const { consumed } = shipyardService.consumeEquipment(item => Boolean(item.stats.energyBomb));
+    if (!consumed) return;
+
+    const origin = shipBodyRef.current ? shipBodyRef.current.position : liveShip.position;
+    audioService.playEnergyBombSound();
+    effectsService.createEnergyBombWave(origin);
+
+    const { destroyedPositions } = physicsService3D.destroyMissilesInRadius(origin, 4500, false);
+    destroyedPositions.forEach(pos => effectsService.createExplosion(pos, 'small'));
+    const { shipsDestroyed, asteroidsDestroyed } = damageService.applyEnergyBombBlast(origin, 4500);
+
+    setLatestNotice({
+      id: `ebomb_${Date.now()}`,
+      kind: 'bounty',
+      title: 'Energy Bomb Detonated!',
+      detail: `Obliterated ${shipsDestroyed} hostile${shipsDestroyed === 1 ? '' : 's'}, ${asteroidsDestroyed} asteroid${asteroidsDestroyed === 1 ? '' : 's'}, and ${destroyedPositions.length} missile${destroyedPositions.length === 1 ? '' : 's'}.`,
+      timestamp: Date.now(),
+    });
+  }, []);
+
+  const handleActivateRetroRockets = useCallback(() => {
+    const caps = getShipEquipmentCapabilities(playerShipService.getShip());
+    if (caps.retroRocketsCharges <= 0) {
+      audioService.playWeaponEmptySound();
+      return;
+    }
+
+    const { fired, remaining } = shipyardService.useRetroRocketCharge();
+    if (!fired) return;
+
+    physicsService3D.applyRetroRocketsBurst(420);
+    playerController3D.setThrottle(-0.4);
+    audioService.playRetroRocketsSound();
+
+    setLatestNotice({
+      id: `retro_${Date.now()}`,
+      kind: 'reputation',
+      title: 'Retro Rockets Fired!',
+      detail:
+        remaining > 0
+          ? `Inertia reversed! ${remaining} burst${remaining === 1 ? '' : 's'} remaining in Xasar thruster pack.`
+          : 'Final retro-rocket burst expended — pack jettisoned.',
+      timestamp: Date.now(),
+    });
+  }, []);
+
+  const handleToggleCloak = useCallback(() => {
+    const liveShip = playerShipService.getShip();
+    const caps = getShipEquipmentCapabilities(liveShip);
+    if (!caps.cloakingDevice) {
+      audioService.playWeaponEmptySound();
+      return;
+    }
+    const wasCloaked = playerShipService.isCloaked();
+    const nowCloaked = playerShipService.toggleCloak();
+    if (!wasCloaked && !nowCloaked) {
+      audioService.playWeaponEmptySound();
+      setLatestNotice({
+        id: `cloak_low_${Date.now()}`,
+        kind: 'legal',
+        title: 'Cloak Unavailable',
+        detail: 'Insufficient capacitor energy to engage stealth field.',
+        timestamp: Date.now(),
+      });
+      return;
+    }
+    audioService.playCloakToggleSound(nowCloaked);
+    setLatestNotice({
+      id: `cloak_${Date.now()}`,
+      kind: 'reputation',
+      title: nowCloaked ? 'Cloaking Device Engaged' : 'Cloaking Field Disengaged',
+      detail: nowCloaked
+        ? 'Ship masked from hostile radar & missiles. Draining capacitor energy.'
+        : 'Hull signature restored to normal sensors.',
+      timestamp: Date.now(),
+    });
+  }, []);
+
+  const executeEscapeCapsuleRecovery = useCallback(
+    (autoTriggered: boolean) => {
+      if (escapeTriggeredRef.current) return;
+      const liveShip = playerShipService.getShip();
+      const caps = getShipEquipmentCapabilities(liveShip);
+      if (!caps.escapeCapsule) return;
+
+      escapeTriggeredRef.current = true;
+      shipyardService.consumeEquipment(item => Boolean(item.stats.escapeCapsule));
+      playerShipService.setCloaked(false);
+
+      const postConsumeShip = playerShipService.getShip();
+      const lostCargoTons = postConsumeShip.cargo.reduce((s, c) => s + c.quantity * c.weight, 0);
+
+      // Canonical Alite Escape Capsule: preserves credits & insured ship/equipment, loses cargo, clears police record
+      commanderService.clearRecordByEscapePod();
+      playerShipService.setShip({
+        ...postConsumeShip,
+        hull: postConsumeShip.maxHull,
+        shields: postConsumeShip.maxShields,
+        energy: postConsumeShip.maxEnergy,
+        cargo: [],
+        legalStatus: 'Clean',
+      });
+
+      audioService.playEscapeCapsuleSound();
+      persistenceService.save(playerShipService.getShip(), currentSystem, true);
+      setView('DOCKED');
+
+      setModalConfig({
+        isOpen: true,
+        title: autoTriggered ? 'Auto-Eject: Escape Capsule Recovered' : 'Escape Capsule Recovered',
+        message: `Your Xeeslan Escape Capsule was tracked and recovered by ${
+          currentSystem.stationName || `${currentSystem.name} Station`
+        }. GalCop Insurance replaced your ${postConsumeShip.type} and all fitted modules. ${
+          lostCargoTons > 0 ? `${lostCargoTons}t of uninsured cargo was lost. ` : ''
+        }Your GalCop legal record has been cleared to Clean.`,
+        onConfirm: () => setModalConfig(prev => ({ ...prev, isOpen: false })),
+      });
+    },
+    [currentSystem]
+  );
+
+  const handleJettisonCargo = useCallback((commodityName: string) => {
+    const liveShip = playerShipService.getShip();
+    const caps = getShipEquipmentCapabilities(liveShip);
+    if (caps.fuelScoopRate <= 0) {
+      setLatestNotice({
+        id: `jettison_denied_${Date.now()}`,
+        kind: 'bounty',
+        title: 'Fuel Scoop Required',
+        detail: 'Install a 1B Solar Fuel Scoop in Outfitting to jettison cargo canisters in flight.',
+        timestamp: Date.now(),
+      });
+      return;
+    }
+
+    const itemIdx = liveShip.cargo.findIndex(c => c.name === commodityName && c.quantity > 0);
+    if (itemIdx === -1) return;
+
+    const targetItem = liveShip.cargo[itemIdx];
+    const nextCargo = liveShip.cargo
+      .map((c, idx) => (idx === itemIdx ? { ...c, quantity: c.quantity - 1 } : c))
+      .filter(c => c.quantity > 0);
+
+    playerShipService.setShip({ ...liveShip, cargo: nextCargo });
+
+    if (shipBodyRef.current) {
+      const aftDir = shipBodyRef.current.quaternion.vmult(new CANNON.Vec3(0, 0, 1));
+      const dropPos = shipBodyRef.current.position.vadd(aftDir.scale(80));
+      salvageService.spawnSalvage(
+        { x: dropPos.x, y: dropPos.y, z: dropPos.z },
+        { name: targetItem.name, quantity: 1, weight: targetItem.weight }
+      );
+    }
+
+    audioService.playUIClick();
+    setLatestNotice({
+      id: `jettison_${Date.now()}`,
+      kind: 'reputation',
+      title: 'Cargo Jettisoned',
+      detail: `Ejected 1t ${targetItem.name} canister via Fuel Scoop chute.`,
+      timestamp: Date.now(),
+    });
+  }, []);
 
   const handleToggleFlightMode = useCallback(() => {
     const next = playerController3D.toggleMode();
@@ -601,13 +860,14 @@ const App: React.FC = () => {
 
   const handleScoop = useCallback(
     (salvageId: string) => {
-      const item = salvage.find(s => s.id === salvageId);
+      const item = salvageRef.current.find(s => s.id === salvageId);
       if (!item) return;
 
       const currentShip = playerShipService.getShip();
+      const canonicalWeight = getCommodityByName(item.contents.name)?.weight ?? item.contents.weight;
       const totalWeight = currentShip.cargo.reduce((acc, c) => acc + c.quantity * c.weight, 0);
 
-      if (totalWeight + item.contents.quantity * item.contents.weight > currentShip.cargoCapacity) {
+      if (totalWeight + item.contents.quantity * canonicalWeight > currentShip.cargoCapacity + 0.001) {
         setModalConfig({
           isOpen: true,
           title: 'Cargo Hold Full',
@@ -620,9 +880,18 @@ const App: React.FC = () => {
       const newCargo = currentShip.cargo.map(c => ({ ...c }));
       const existing = newCargo.find(c => c.name === item.contents.name);
       if (existing) {
-        existing.quantity += item.contents.quantity;
+        const prevQty = existing.quantity;
+        const prevAvg = existing.avgPurchasePrice ?? 0;
+        const nextQty = prevQty + item.contents.quantity;
+        existing.quantity = nextQty;
+        existing.weight = canonicalWeight;
+        existing.avgPurchasePrice = Math.round((prevAvg * prevQty) / Math.max(1, nextQty));
       } else {
-        newCargo.push({ ...item.contents, avgPurchasePrice: 0 });
+        newCargo.push({
+          ...item.contents,
+          weight: canonicalWeight,
+          avgPurchasePrice: 0,
+        });
       }
       playerShipService.setShip({ ...currentShip, cargo: newCargo });
 
@@ -638,7 +907,7 @@ const App: React.FC = () => {
         timestamp: Date.now(),
       });
     },
-    [salvage]
+    []
   );
 
   const handlePipChange = useCallback(
@@ -675,7 +944,11 @@ const App: React.FC = () => {
   }, []);
 
   const executeDockingTransition = useCallback(() => {
-    const missionMessage = missionService.checkDockingCompletion(currentSystem.id);
+    audioService.stopThrusterSound();
+    audioService.playDockingSound();
+    setView('DOCKED');
+
+    const missionMessage = missionService.checkDockingCompletion(currentSystem.id, currentSystem.name);
     persistenceService.save(playerShipService.getShip(), currentSystem);
 
     if (missionMessage) {
@@ -686,13 +959,8 @@ const App: React.FC = () => {
         message: missionMessage,
         onConfirm: () => {
           setModalConfig(prev => ({ ...prev, isOpen: false }));
-          audioService.playDockingSound();
-          setView('DOCKED');
         },
       });
-    } else {
-      audioService.playDockingSound();
-      setView('DOCKED');
     }
   }, [currentSystem]);
 
@@ -709,6 +977,7 @@ const App: React.FC = () => {
     playerShipService.reset();
     missionService.reset();
     commanderService.reset();
+    ledgerService.reset();
     weaponService.reset();
     salvageService.clearSalvage();
     effectsService.clearEffects();
@@ -723,6 +992,8 @@ const App: React.FC = () => {
     setSelectedSystem(initialSystem);
     setTarget(null);
     setMissileStatus('unarmed');
+    setIsCloaked(false);
+    setIsEcmActive(false);
 
     setSystemEntryMode('UNDOCK');
     setView('SYSTEM');
@@ -743,6 +1014,7 @@ const App: React.FC = () => {
         missionService.restoreActiveMission(savedState.activeMission);
         setActiveMission(savedState.activeMission);
       }
+      ledgerService.restore(savedState.ledger);
       playerShipService.setShip(savedState.ship);
       const savedSystem = loadedGalaxy.find(s => s.id === savedState.systemId) || loadedGalaxy[7] || loadedGalaxy[0];
       setCurrentSystem(savedSystem);
@@ -754,7 +1026,7 @@ const App: React.FC = () => {
     }
   }, [handleNewGame]);
 
-  // Keyboard flight controls (keeps existing bindings + supports 1/2/3, M, L)
+  // Keyboard flight & Alite tactical equipment controls
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (showSettings || showHelp) return;
@@ -780,6 +1052,31 @@ const App: React.FC = () => {
         if (key === 'n' || key === 'm') {
           if (!pressedKeys.current.has(key)) {
             handleArmMissile();
+          }
+        }
+        if (key === 'g') {
+          if (!pressedKeys.current.has('g')) {
+            handleActivateEcm();
+          }
+        }
+        if (key === 'b') {
+          if (!pressedKeys.current.has('b')) {
+            handleActivateEnergyBomb();
+          }
+        }
+        if (key === 'h') {
+          if (!pressedKeys.current.has('h')) {
+            handleActivateRetroRockets();
+          }
+        }
+        if (key === 'k') {
+          if (!pressedKeys.current.has('k')) {
+            handleToggleCloak();
+          }
+        }
+        if (key === 'j') {
+          if (!pressedKeys.current.has('j')) {
+            executeEscapeCapsuleRecovery(false);
           }
         }
         if (key === ' ') {
@@ -813,6 +1110,11 @@ const App: React.FC = () => {
     handlePipChange,
     resetPips,
     handleArmMissile,
+    handleActivateEcm,
+    handleActivateEnergyBomb,
+    handleActivateRetroRockets,
+    handleToggleCloak,
+    executeEscapeCapsuleRecovery,
     handleFire,
     handleDock,
     handleToggleFlightMode,
@@ -836,7 +1138,7 @@ const App: React.FC = () => {
     }
   }, [view]);
 
-  // Main 2D-Plane Flight Simulation Loop
+  // Main 3D Flight Simulation Loop
   useEffect(() => {
     if (view !== 'SYSTEM') {
       audioService.stopThrusterSound();
@@ -860,10 +1162,13 @@ const App: React.FC = () => {
       effectsService.update(deltaTime);
       playerShipService.rechargeSystems(deltaTime);
 
+      const liveShip = playerShipService.getShip();
+      setHasIncomingMissile(physicsService3D.hasIncomingMissile(liveShip.id));
+
       if (shipBodyRef.current) {
         const caps = equipmentCapsRef.current;
 
-        // Station docking clearance proximity (C key quick-dock; Docking Computer expands range & speed)
+        // Station docking clearance proximity (Docking Computer expands range & speed)
         const station = celestialsRef.current.find(c => c.data.type === 'Station')?.body;
         if (station) {
           const distance = shipBodyRef.current.position.distanceTo(station.position);
@@ -877,7 +1182,6 @@ const App: React.FC = () => {
         const star = celestialsRef.current.find(c => c.data.type === 'Star')?.body;
         if (star && caps.fuelScoopRate > 0) {
           const distToStar = shipBodyRef.current.position.distanceTo(star.position);
-          const liveShip = playerShipService.getShip();
           if (distToStar < 3600 && liveShip.fuel < liveShip.maxFuel) {
             setIsFuelScooping(true);
             audioService.playFuelScoopTick();
@@ -894,9 +1198,9 @@ const App: React.FC = () => {
           setIsFuelScooping(false);
         }
 
-        // Salvage proximity (generous 3D scoop envelope)
+        // Salvage proximity + Fuel Scoop EM auto-tractor (per Alite ip_n_fuelscoop.xml)
         let closestSalvage: Salvage | null = null;
-        let minSalvageDist = 135;
+        let minSalvageDist = caps.fuelScoopRate > 0 ? 170 : 135;
         salvageRef.current.forEach(s => {
           const salvagePos = new CANNON.Vec3(s.position.x, s.position.y, s.position.z);
           const dist = shipBodyRef.current!.position.distanceTo(salvagePos);
@@ -906,6 +1210,14 @@ const App: React.FC = () => {
           }
         });
         setScoopableSalvage(closestSalvage);
+
+        if (closestSalvage && caps.fuelScoopRate > 0 && minSalvageDist < 120) {
+          const cand = closestSalvage as Salvage;
+          const totalWeight = liveShip.cargo.reduce((acc, c) => acc + c.quantity * c.weight, 0);
+          if (totalWeight + cand.contents.quantity * cand.contents.weight <= liveShip.cargoCapacity) {
+            handleScoop(cand.id);
+          }
+        }
       }
 
       audioService.updateThrusterSound(playerController3D.getThrottle());
@@ -919,15 +1231,20 @@ const App: React.FC = () => {
       cancelAnimationFrame(animationFrameId);
       audioService.stopThrusterSound();
     };
-  }, [view]);
+  }, [view, handleScoop]);
 
+  // Hull Destruction: auto-trigger Escape Capsule if fitted, otherwise GAME_OVER
   useEffect(() => {
     if (ship.hull <= 0 && view !== 'GAME_OVER' && view !== 'START') {
-      audioService.playExplosionSound();
-      audioService.playGameOverSound();
-      setView('GAME_OVER');
+      if (equipmentCapsRef.current.escapeCapsule) {
+        executeEscapeCapsuleRecovery(true);
+      } else {
+        audioService.playExplosionSound();
+        audioService.playGameOverSound();
+        setView('GAME_OVER');
+      }
     }
-  }, [ship.hull, view]);
+  }, [ship.hull, view, executeEscapeCapsuleRecovery]);
 
   const handleUndock = () => {
     audioService.playUndockingSound();
@@ -1004,6 +1321,16 @@ const App: React.FC = () => {
               activeMission={activeMission}
               isFuelScooping={isFuelScooping}
               hasDockingComputer={equipmentCaps.dockingAssist}
+              equipmentCaps={equipmentCaps}
+              isCloaked={isCloaked}
+              isEcmActive={isEcmActive}
+              hasIncomingMissile={hasIncomingMissile}
+              onActivateEcm={handleActivateEcm}
+              onActivateEnergyBomb={handleActivateEnergyBomb}
+              onActivateRetroRockets={handleActivateRetroRockets}
+              onToggleCloak={handleToggleCloak}
+              onActivateEscapeCapsule={() => executeEscapeCapsuleRecovery(false)}
+              onJettisonCargo={handleJettisonCargo}
               latestNotice={latestNotice}
               flightMode={flightMode}
               cameraMode={cameraMode}

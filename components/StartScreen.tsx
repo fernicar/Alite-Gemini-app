@@ -51,7 +51,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({ onNewGame, onContinue,
         </div>
 
         <div className="text-slate-400 font-mono text-[11px] text-center space-y-1">
-          <p>2D Tactical Flight • Dynamic Markets • Factions • Storyline Campaign</p>
+          <p>3D Tactical Flight • Dynamic Markets • Factions • Storyline Campaign</p>
         </div>
       </div>
     </div>

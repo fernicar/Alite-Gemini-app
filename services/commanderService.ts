@@ -11,6 +11,7 @@ import {
   deriveLegalStatus,
 } from '../src/game/models/Commander';
 import { playerShipService } from './playerShipService';
+import { ledgerService } from './ledgerService';
 
 export interface CommanderEventNotice {
   id: string;
@@ -114,7 +115,8 @@ class CommanderService {
   public recordKill(
     npcType: 'Pirate' | 'Trader' | 'Police',
     bountyReward: number = 0,
-    isSpecial: boolean = false
+    isSpecial: boolean = false,
+    context?: { systemId?: number; systemName?: string; targetName?: string; shipType?: string }
   ): { bountyAwarded: number; fineAdded: number; promotedTo?: CombatRating } {
     const prevRating = this.data.combatRating;
     const kills = { ...this.data.kills };
@@ -136,6 +138,20 @@ class CommanderService {
 
       const ship = playerShipService.getShip();
       playerShipService.setShip({ ...ship, credits: ship.credits + bountyAwarded });
+      ledgerService.record({
+        systemId: context?.systemId,
+        systemName: context?.systemName || 'Deep Space',
+        type: 'BOUNTY',
+        category: 'CONTRACTS',
+        creditDelta: bountyAwarded,
+        commodity: context?.targetName ? `Bounty: ${context.targetName}` : 'Pirate Bounty',
+        detail: context?.shipType
+          ? `GalCop payout (${context.shipType} destroyed)`
+          : 'GalCop pirate elimination payout',
+        quantity: 1,
+        pricePerUnit: bountyAwarded,
+        totalValue: bountyAwarded,
+      });
       this.pushNotice({
         kind: 'bounty',
         title: 'Bounty Claimed',
@@ -241,6 +257,26 @@ class CommanderService {
     this.adjustFactionReputationInternal('GalCop Federal Authority', 5);
     this.notify();
     return { success: true, paid };
+  }
+
+  /**
+   * Canonical Alite Escape Capsule effect: abandoning the ship's hull IR signature clears
+   * GalCop police records and outstanding fines without paying credits.
+   */
+  public clearRecordByEscapePod() {
+    if (this.data.bountyOwed <= 0 && this.data.legalStatus === 'Clean') return;
+    this.data = {
+      ...this.data,
+      bountyOwed: 0,
+      legalStatus: 'Clean',
+    };
+    this.syncLegalStatusToShip();
+    this.pushNotice({
+      kind: 'legal',
+      title: 'Escape Capsule Recovery',
+      detail: 'Hull IR signature lost — GalCop police record cleared to Clean.',
+    });
+    this.notify();
   }
 
   public recordTrade(quantity: number, estimatedProfit: number) {

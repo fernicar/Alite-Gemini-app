@@ -54,30 +54,73 @@ class PhysicsService3D {
       }
 
       if (projectileBody && targetBody) {
-        const targetType = targetBody.userData?.type;
-
-        if (targetType === 'celestial') {
-          projectileBody.userData.shouldRemove = true;
-          return;
-        }
-
-        if (targetType === 'npc' || targetType === 'player') {
-          const projectileData = projectileBody.userData.data as Projectile;
-          const shipData = targetBody.userData.data as NPC | Ship;
-
-          if (projectileData.ownerId === shipData.id) return;
-
-          this.collisionSubscribers.forEach(cb =>
-            cb({
-              projectile: projectileData,
-              target: shipData,
-            })
-          );
-
-          projectileBody.userData.shouldRemove = true;
-        }
+        this.triggerProjectileHit(projectileBody, targetBody);
       }
     });
+  }
+
+  private triggerProjectileHit(projectileBody: any, targetBody: any): boolean {
+    if (!projectileBody?.userData || projectileBody.userData.shouldRemove) return false;
+    const targetType = targetBody?.userData?.type;
+
+    if (targetType === 'celestial') {
+      projectileBody.userData.shouldRemove = true;
+      return true;
+    }
+
+    if (targetType === 'npc' || targetType === 'player') {
+      const projectileData = projectileBody.userData.data as Projectile;
+      const shipData = targetBody.userData.data as NPC | Ship;
+
+      if (projectileData.ownerId === shipData.id) return false;
+
+      projectileBody.userData.shouldRemove = true;
+
+      this.collisionSubscribers.forEach(cb =>
+        cb({
+          projectile: projectileData,
+          target: shipData,
+        })
+      );
+
+      return true;
+    }
+
+    return false;
+  }
+
+  /**
+   * Computes squared distance from point P to line segment AB without Math.sqrt.
+   * Used for swept Continuous Collision Detection (CCD) and missile proximity fuzes.
+   */
+  private pointToSegmentDistanceSq(
+    px: number,
+    py: number,
+    pz: number,
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number
+  ): number {
+    const abx = bx - ax;
+    const aby = by - ay;
+    const abz = bz - az;
+    const apx = px - ax;
+    const apy = py - ay;
+    const apz = pz - az;
+    const abLenSq = abx * abx + aby * aby + abz * abz;
+    let t = 0;
+    if (abLenSq > 1e-8) {
+      t = (apx * abx + apy * aby + apz * abz) / abLenSq;
+      if (t < 0) t = 0;
+      else if (t > 1) t = 1;
+    }
+    const dx = ax + abx * t - px;
+    const dy = ay + aby * t - py;
+    const dz = az + abz * t - pz;
+    return dx * dx + dy * dy + dz * dz;
   }
 
   public updateShipPerformance(params: { topSpeedMultiplier: number; turnRateMultiplier: number }) {
@@ -148,7 +191,7 @@ class PhysicsService3D {
       this.shipBody.quaternion.setFromAxisAngle(new CANNON.Vec3(0, 1, 0), initialYawRad);
     }
 
-    (this.shipBody as any).userData = { type: 'player', data: ship };
+    (this.shipBody as any).userData = { type: 'player', data: ship, radius };
     this.world.addBody(this.shipBody);
   }
 
@@ -172,13 +215,14 @@ class PhysicsService3D {
         COLLISION_GROUPS.PLAYER |
         COLLISION_GROUPS.NPC |
         COLLISION_GROUPS.OBSTACLE |
-        COLLISION_GROUPS.PROJ_PLAYER,
+        COLLISION_GROUPS.PROJ_PLAYER |
+        COLLISION_GROUPS.PROJ_NPC,
     });
 
     const randomAngle = Math.random() * Math.PI * 2;
     body.quaternion.setFromAxisAngle(new CANNON.Vec3(0, 1, 0), randomAngle);
 
-    (body as any).userData = { type: 'npc', data: npc };
+    (body as any).userData = { type: 'npc', data: npc, radius };
     this.world.addBody(body);
     this.npcBodies.set(npc.id, body);
   }
@@ -192,12 +236,11 @@ class PhysicsService3D {
   }
 
   public initializeCelestialBody(celestial: Celestial) {
-    // Slightly inset station collision radius so ships can glide right up to the docking bay entrance
-    const colRadius = celestial.type === 'Station' ? celestial.radius * 0.78 : celestial.radius;
-    const shape = new CANNON.Sphere(colRadius);
+    const isStation = celestial.type === 'Station';
+    const colRadius = isStation ? celestial.radius * 0.72 : celestial.radius;
+
     const body = new CANNON.Body({
       mass: 0,
-      shape,
       position: new CANNON.Vec3(celestial.position.x, celestial.position.y || 0, celestial.position.z),
       collisionFilterGroup: COLLISION_GROUPS.OBSTACLE,
       collisionFilterMask:
@@ -206,7 +249,25 @@ class PhysicsService3D {
         COLLISION_GROUPS.PROJ_PLAYER |
         COLLISION_GROUPS.PROJ_NPC,
     });
-    (body as any).userData = { type: 'celestial', data: celestial };
+
+    if (isStation) {
+      // Compound station hull: aft core backstop + 4 outer perimeter hull lobes around the -Z face.
+      // Leaves the central -Z docking bay cavity unobstructed past at least a full spacecraft length
+      // while keeping the outer station walls and deep inner airlock solid.
+      const r = celestial.radius;
+      body.addShape(new CANNON.Sphere(r * 0.43), new CANNON.Vec3(0, 0, r * 0.23));
+      const lobeOffsetXY = r * 0.48;
+      const lobeOffsetZ = -r * 0.43;
+      const lobeRadius = r * 0.25;
+      body.addShape(new CANNON.Sphere(lobeRadius), new CANNON.Vec3(lobeOffsetXY, 0, lobeOffsetZ));
+      body.addShape(new CANNON.Sphere(lobeRadius), new CANNON.Vec3(-lobeOffsetXY, 0, lobeOffsetZ));
+      body.addShape(new CANNON.Sphere(lobeRadius), new CANNON.Vec3(0, lobeOffsetXY, lobeOffsetZ));
+      body.addShape(new CANNON.Sphere(lobeRadius), new CANNON.Vec3(0, -lobeOffsetXY, lobeOffsetZ));
+    } else {
+      body.addShape(new CANNON.Sphere(colRadius));
+    }
+
+    (body as any).userData = { type: 'celestial', data: celestial, radius: colRadius };
 
     this.world.addBody(body);
     this.npcBodies.set(celestial.id, body);
@@ -283,7 +344,8 @@ class PhysicsService3D {
     speed: number = 950,
     type: 'laser' | 'missile' = 'laser',
     targetId?: string,
-    direction?: THREE.Vector3
+    direction?: THREE.Vector3,
+    meta?: { color?: number; isMining?: boolean; ecmResistant?: boolean }
   ) {
     let ownerBody: CANNON.Body | null = null;
     let isPlayer = false;
@@ -318,7 +380,7 @@ class PhysicsService3D {
       collisionFilterGroup: isPlayer ? COLLISION_GROUPS.PROJ_PLAYER : COLLISION_GROUPS.PROJ_NPC,
       collisionFilterMask: isPlayer
         ? COLLISION_GROUPS.NPC | COLLISION_GROUPS.OBSTACLE
-        : COLLISION_GROUPS.PLAYER | COLLISION_GROUPS.OBSTACLE,
+        : COLLISION_GROUPS.PLAYER | COLLISION_GROUPS.NPC | COLLISION_GROUPS.OBSTACLE,
     });
 
     projectileBody.collisionResponse = false;
@@ -343,8 +405,11 @@ class PhysicsService3D {
       angle: euler.y,
       type,
       damage,
-      remainingLife: type === 'missile' ? 6500 : 2200,
+      remainingLife: type === 'missile' ? 7500 : 2200,
       targetId,
+      color: meta?.color,
+      isMining: meta?.isMining,
+      ecmResistant: meta?.ecmResistant,
     };
 
     (projectileBody as any).userData = {
@@ -352,6 +417,8 @@ class PhysicsService3D {
       data: projectileData,
       shouldRemove: false,
       baseSpeed: speed,
+      radius: type === 'missile' ? 4.5 : 3.2,
+      prevPos: { x: spawnPos.x, y: spawnPos.y, z: spawnPos.z },
     };
 
     this.world.addBody(projectileBody);
@@ -362,6 +429,65 @@ class PhysicsService3D {
 
   public getProjectiles(): Projectile[] {
     return Array.from(this.projectiles.values()).map(p => p.data);
+  }
+
+  /**
+   * Destroys missiles within radius (used by E.C.M. System & Energy Bomb).
+   * Respects ecmResistant missiles (from E.C.M. Jammer) when triggered by ECM.
+   */
+  public destroyMissilesInRadius(
+    origin: { x: number; y: number; z: number },
+    radius: number,
+    respectEcmJammer: boolean = true
+  ): { destroyedPositions: { x: number; y: number; z: number }[] } {
+    const radiusSq = radius * radius;
+    const destroyedPositions: { x: number; y: number; z: number }[] = [];
+
+    this.projectiles.forEach(p => {
+      if (p.data.type !== 'missile') return;
+      if (respectEcmJammer && p.data.ecmResistant) return;
+      const dx = p.body.position.x - origin.x;
+      const dy = p.body.position.y - origin.y;
+      const dz = p.body.position.z - origin.z;
+      if (dx * dx + dy * dy + dz * dz <= radiusSq) {
+        (p.body as any).userData.shouldRemove = true;
+        destroyedPositions.push({
+          x: p.body.position.x,
+          y: p.body.position.y,
+          z: p.body.position.z,
+        });
+      }
+    });
+
+    return { destroyedPositions };
+  }
+
+  /**
+   * Returns true if any hostile missile is currently homing on the specified ship ID.
+   */
+  public hasIncomingMissile(targetId: string): boolean {
+    for (const p of this.projectiles.values()) {
+      if (
+        p.data.type === 'missile' &&
+        p.data.targetId === targetId &&
+        p.data.ownerId !== targetId &&
+        !(p.body as any).userData?.shouldRemove
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Retro Rockets burst: instantly reverses player velocity & imparts strong aft thrust.
+   */
+  public applyRetroRocketsBurst(burstSpeed: number = 420): boolean {
+    if (!this.shipBody) return false;
+    const localBackward = new CANNON.Vec3(0, 0, 1);
+    const worldBackward = this.shipBody.quaternion.vmult(localBackward);
+    this.shipBody.velocity.copy(worldBackward.scale(burstSpeed));
+    return true;
   }
 
   public removeBody(body: CANNON.Body | null) {
@@ -381,22 +507,39 @@ class PhysicsService3D {
     this.projectiles.clear();
   }
 
+  private playerCloaked = false;
+
+  public setPlayerCloaked(cloaked: boolean) {
+    this.playerCloaked = cloaked;
+  }
+
   public update(deltaTime: number) {
-    // Guide active homing missiles in 3D before stepping physics
+    // Capture pre-step projectile positions for swept CCD & guide active homing missiles
     this.projectiles.forEach(p => {
+      const ud = (p.body as any).userData;
+      if (ud?.prevPos) {
+        ud.prevPos.x = p.body.position.x;
+        ud.prevPos.y = p.body.position.y;
+        ud.prevPos.z = p.body.position.z;
+      }
+
       if (p.data.type !== 'missile' || !p.data.targetId) return;
-      const targetBody =
-        this.shipBody && (this.shipBody as any).userData?.data?.id === p.data.targetId
-          ? this.shipBody
-          : this.npcBodies.get(p.data.targetId);
+      const isTargetingPlayer =
+        this.shipBody && (this.shipBody as any).userData?.data?.id === p.data.targetId;
+      // Cloaking Device breaks incoming missile homing lock
+      if (isTargetingPlayer && this.playerCloaked) return;
+
+      const targetBody = isTargetingPlayer
+        ? this.shipBody
+        : this.npcBodies.get(p.data.targetId);
       if (!targetBody) return;
 
       const toTarget = targetBody.position.vsub(p.body.position);
-      const dist = toTarget.length();
-      if (dist < 1e-3) return;
-      toTarget.scale(1 / dist, toTarget);
+      const distSq = toTarget.lengthSquared();
+      if (distSq < 1e-6) return;
+      toTarget.scale(1 / Math.sqrt(distSq), toTarget);
 
-      const speed = Math.max(p.body.velocity.length(), (p.body as any).userData.baseSpeed || 460);
+      const speed = Math.max(p.body.velocity.length(), ud.baseSpeed || 460);
       const desiredVel = toTarget.scale(speed);
       const steerBlend = Math.min(1, deltaTime * 5.2);
       p.body.velocity.set(
@@ -414,6 +557,78 @@ class PhysicsService3D {
       const body = this.bodiesToRemove.pop();
       if (body) this.world.removeBody(body);
     }
+
+    // Swept segment-sphere CCD & missile proximity fuze (pure squared-distance, no Math.sqrt)
+    const playerShipId = this.shipBody ? (this.shipBody as any).userData?.data?.id : null;
+    const playerRadius = this.shipBody ? ((this.shipBody as any).userData?.radius ?? 10) : 10;
+
+    this.projectiles.forEach(p => {
+      const ud = (p.body as any).userData;
+      if (!ud || ud.shouldRemove) return;
+
+      const ax = ud.prevPos?.x ?? p.body.position.x;
+      const ay = ud.prevPos?.y ?? p.body.position.y;
+      const az = ud.prevPos?.z ?? p.body.position.z;
+      const bx = p.body.position.x;
+      const by = p.body.position.y;
+      const bz = p.body.position.z;
+
+      const isMissile = p.data.type === 'missile';
+      const impactRadius = ud.radius ?? (isMissile ? 4.5 : 3.2);
+      // Missiles carry a proximity warhead against their locked target so they detonate on close pass instead of orbiting
+      const proximityRadius = 9;
+
+      // 1. Check player ship
+      if (this.shipBody && p.data.ownerId !== playerShipId) {
+        const pad = isMissile && p.data.targetId === playerShipId ? proximityRadius : impactRadius;
+        const triggerR = playerRadius + pad;
+        const distSq = this.pointToSegmentDistanceSq(
+          this.shipBody.position.x,
+          this.shipBody.position.y,
+          this.shipBody.position.z,
+          ax,
+          ay,
+          az,
+          bx,
+          by,
+          bz
+        );
+        if (distSq <= triggerR * triggerR) {
+          this.triggerProjectileHit(p.body, this.shipBody);
+          return;
+        }
+      }
+
+      // 2. Check NPCs & celestials
+      for (const [bodyId, targetBody] of this.npcBodies) {
+        const targetUd = (targetBody as any).userData;
+        if (!targetUd) continue;
+        if (targetUd.type === 'npc' && bodyId === p.data.ownerId) continue;
+
+        const targetRadius = targetUd.radius ?? 10;
+        const pad =
+          targetUd.type === 'npc' && isMissile && p.data.targetId === bodyId
+            ? proximityRadius
+            : impactRadius;
+        const triggerR = targetRadius + pad;
+
+        const distSq = this.pointToSegmentDistanceSq(
+          targetBody.position.x,
+          targetBody.position.y,
+          targetBody.position.z,
+          ax,
+          ay,
+          az,
+          bx,
+          by,
+          bz
+        );
+        if (distSq <= triggerR * triggerR) {
+          this.triggerProjectileHit(p.body, targetBody);
+          break;
+        }
+      }
+    });
 
     const projectilesToRemove: string[] = [];
     this.projectiles.forEach((p, id) => {

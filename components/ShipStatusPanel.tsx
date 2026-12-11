@@ -71,10 +71,10 @@ export const ShipStatusPanel: React.FC<{ ship: Ship; activeMission?: Mission | n
             {ship.hull.toFixed(0)} / {ship.maxHull}
           </div>
         </div>
-        <div className="w-full bg-gray-900/60 rounded-full h-1.5">
+        <div className="w-full bg-gray-900/60 rounded-full h-1.5 overflow-hidden">
           <div
-            className="bg-gray-300 h-1.5 rounded-full transition-all"
-            style={{ width: `${Math.max(0, Math.min(100, (ship.hull / ship.maxHull) * 100))}%` }}
+            className="bg-gray-300 h-1.5 rounded-full"
+            style={{ width: `${Math.max(0, Math.min(100, (ship.hull / Math.max(1, ship.maxHull)) * 100))}%` }}
           />
         </div>
 
@@ -86,9 +86,9 @@ export const ShipStatusPanel: React.FC<{ ship: Ship; activeMission?: Mission | n
             {ship.shields.toFixed(0)} / {ship.maxShields}
           </div>
         </div>
-        <div className="w-full bg-blue-900/50 rounded-full h-1.5">
+        <div className="w-full bg-blue-900/50 rounded-full h-1.5 overflow-hidden">
           <div
-            className="bg-blue-400 h-1.5 rounded-full transition-all"
+            className="bg-blue-400 h-1.5 rounded-full"
             style={{ width: `${Math.max(0, Math.min(100, (ship.shields / Math.max(1, ship.maxShields)) * 100))}%` }}
           />
         </div>
@@ -101,9 +101,9 @@ export const ShipStatusPanel: React.FC<{ ship: Ship; activeMission?: Mission | n
             {ship.fuel.toFixed(1)} / {ship.maxFuel.toFixed(1)} LY
           </div>
         </div>
-        <div className="w-full bg-green-900/50 rounded-full h-1.5">
+        <div className="w-full bg-green-900/50 rounded-full h-1.5 overflow-hidden">
           <div
-            className="bg-green-400 h-1.5 rounded-full transition-all"
+            className="bg-green-400 h-1.5 rounded-full"
             style={{ width: `${Math.max(0, Math.min(100, (ship.fuel / Math.max(0.1, ship.maxFuel)) * 100))}%` }}
           />
         </div>
@@ -113,13 +113,13 @@ export const ShipStatusPanel: React.FC<{ ship: Ship; activeMission?: Mission | n
             <EnergyIcon className="w-3 h-3 text-yellow-400" /> Energy
           </div>
           <div className="font-mono text-yellow-300">
-            {ship.energy.toFixed(0)} / {ship.maxEnergy}
+            {ship.energy.toFixed(1)} / {ship.maxEnergy.toFixed(1)}
           </div>
         </div>
-        <div className="w-full bg-yellow-900/50 rounded-full h-1.5">
+        <div className="w-full bg-yellow-900/50 rounded-full h-1.5 overflow-hidden">
           <div
-            className="bg-yellow-400 h-1.5 rounded-full transition-all"
-            style={{ width: `${Math.max(0, Math.min(100, (ship.energy / Math.max(1, ship.maxEnergy)) * 100))}%` }}
+            className="bg-yellow-400 h-1.5 rounded-full"
+            style={{ width: `${Math.max(0, Math.min(100, (ship.energy / Math.max(0.1, ship.maxEnergy)) * 100))}%` }}
           />
         </div>
 

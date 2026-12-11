@@ -4,19 +4,9 @@ import { playerShipService } from './playerShipService';
 import { commanderService } from './commanderService';
 import { advancedMarketPricing, MarketShock } from '../src/game/procedural/AdvancedMarketPricing';
 import { getGalaxy, getDistanceLY } from './galaxyService';
+import { ledgerService, TradeLogEntry } from './ledgerService';
 
-export interface TradeLogEntry {
-  id: string;
-  timestamp: number;
-  systemId: number;
-  systemName: string;
-  type: 'BUY' | 'SELL';
-  commodity: string;
-  quantity: number;
-  pricePerUnit: number;
-  totalValue: number;
-  profit?: number;
-}
+export type { TradeLogEntry };
 
 export interface ArbitrageDeal {
   commodity: string;
@@ -42,8 +32,6 @@ export interface ManipulationOutcome {
 const marketDataCache = new Map<string, MarketGood[]>();
 
 class MarketService {
-  private tradeLog: TradeLogEntry[] = [];
-
   private getCacheKey(system: StarSystem): string {
     return `${system.galaxyIndex ?? 0}:${system.id}`;
   }
@@ -189,18 +177,18 @@ class MarketService {
     );
     marketDataCache.set(this.getCacheKey(system), newMarketData);
 
-    this.tradeLog.unshift({
-      id: `tr_${Date.now()}_${Math.random()}`,
-      timestamp: Date.now(),
+    ledgerService.record({
       systemId: system.id,
       systemName: system.name,
       type: 'BUY',
+      category: 'MARKET',
+      creditDelta: -totalPrice,
       commodity: commodityName,
+      detail: `${quantity}x @ ${selectedCommodity.buyPrice.toLocaleString()} ©`,
       quantity,
       pricePerUnit: selectedCommodity.buyPrice,
       totalValue: totalPrice,
     });
-    this.tradeLog = this.tradeLog.slice(0, 60);
 
     commanderService.recordTrade(quantity, 0);
 
@@ -255,19 +243,19 @@ class MarketService {
     );
     marketDataCache.set(this.getCacheKey(system), newMarketData);
 
-    this.tradeLog.unshift({
-      id: `tr_${Date.now()}_${Math.random()}`,
-      timestamp: Date.now(),
+    ledgerService.record({
       systemId: system.id,
       systemName: system.name,
       type: 'SELL',
+      category: 'MARKET',
+      creditDelta: totalPrice,
       commodity: commodityName,
+      detail: `${quantity}x @ ${selectedCommodity.sellPrice.toLocaleString()} ©`,
       quantity,
       pricePerUnit: selectedCommodity.sellPrice,
       totalValue: totalPrice,
       profit,
     });
-    this.tradeLog = this.tradeLog.slice(0, 60);
 
     commanderService.recordTrade(quantity, profit);
 
@@ -275,7 +263,7 @@ class MarketService {
   }
 
   public getTradeHistory(): TradeLogEntry[] {
-    return this.tradeLog;
+    return ledgerService.getEntries();
   }
 
   public getArbitrageOpportunities(currentSystem: StarSystem, maxFuelRange: number): ArbitrageDeal[] {
@@ -349,6 +337,20 @@ class MarketService {
     const fine = detected ? Math.round(cfg.cost * 0.45) : 0;
 
     commanderService.recordMarketManipulation(detected ? -8 : 3, fine);
+    ledgerService.record({
+      systemId: system.id,
+      systemName: system.name,
+      type: 'OPS',
+      category: 'MARKET',
+      creditDelta: -cfg.cost,
+      commodity: `Market Op: ${commodityName}`,
+      detail: detected
+        ? `${cfg.label} (SEC cited +${fine.toLocaleString()} ©)`
+        : cfg.label,
+      quantity: 1,
+      pricePerUnit: cfg.cost,
+      totalValue: cfg.cost,
+    });
 
     const pct = Math.round((cfg.mult - 1) * 100);
     return {

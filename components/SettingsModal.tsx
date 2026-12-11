@@ -144,10 +144,20 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
               onChange={e => update({ mouseSteeringAxis: e.target.value as 'yaw' | 'roll' })}
               className="bg-slate-800 border border-slate-600 rounded px-2.5 py-1 text-xs font-mono text-cyan-200"
             >
-              <option value="yaw">Yaw (Modern Dogfight • A/D Roll)</option>
-              <option value="roll">Roll (Classic Elite • A/D Yaw)</option>
+              <option value="yaw">Yaw (Modern Dogfight • Roll on A/D or Q/E)</option>
+              <option value="roll">Roll (Classic Elite • Yaw on A/D or Q/E)</option>
             </select>
           </div>
+
+          <label className="flex items-center justify-between text-sm text-slate-200 cursor-pointer gap-3">
+            <span>Swap A/D and Q/E in Landing Mode (Tab)</span>
+            <input
+              type="checkbox"
+              checked={settings.swapRollStrafeInLanding}
+              onChange={e => update({ swapRollStrafeInLanding: e.target.checked })}
+              className="w-4 h-4 accent-cyan-400 shrink-0"
+            />
+          </label>
 
           <label className="flex items-center justify-between text-sm text-slate-200 cursor-pointer">
             <span>Invert Pitch Axis (Pull Down to Pitch Up)</span>

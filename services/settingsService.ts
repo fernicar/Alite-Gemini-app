@@ -14,6 +14,7 @@ export interface GameSettings {
   mouseSteeringAxis: MouseSteeringAxis; // 'yaw' (modern arcade) or 'roll' (classic Elite)
   invertPitch: boolean;
   mouseSensitivity: number; // 0.4 - 1.8
+  swapRollStrafeInLanding: boolean; // Swap A/D and Q/E when toggling Landing Mode with Tab
   showTradeRoutes: boolean;
   autoSave: boolean;
   difficulty: DifficultySetting;
@@ -29,6 +30,7 @@ const DEFAULT_SETTINGS: GameSettings = {
   mouseSteeringAxis: 'yaw',
   invertPitch: false,
   mouseSensitivity: 1.0,
+  swapRollStrafeInLanding: true,
   showTradeRoutes: true,
   autoSave: true,
   difficulty: 'Standard',
