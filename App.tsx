@@ -374,32 +374,31 @@ const App: React.FC = () => {
 
     const unsubAi = aiService.subscribe(handleAiUpdate);
 
-    // 3D Star System Layout:
-    // Jump arrival at (0,0,0) facing -Z -> Station dead ahead at (0,0,-3400) with planet looming behind it.
+    // 3D Star System Layout (authentic Elite/Alite orbital geometry):
+    // Jump arrival at (0,0,0) facing -Z -> Station at (0,0,-3400) with its docking bay
+    // facing -Z directly toward the Planet at (0,0,-6100) (1,100m orbital corridor between them).
     const stationPos = { x: 0, y: 0, z: -3400 };
     const initialCelestials: Celestial[] = [
       { id: 'sun-1', type: 'Star', name: `${currentSystem.name} Prime`, position: { x: 8500, y: 2400, z: -11000 }, radius: 2000 },
-      { id: 'planet-1', type: 'Planet', name: `${currentSystem.name} I`, position: { x: 0, y: -350, z: -5600 }, radius: 1400 },
+      { id: 'planet-1', type: 'Planet', name: `${currentSystem.name} I`, position: { x: 0, y: 0, z: -6100 }, radius: 1500 },
       { id: 'station-1', type: 'Station', name: currentSystem.stationName || `${currentSystem.name} Station`, position: stationPos, radius: 120 },
     ];
 
     const currentShip = playerShipService.getShip();
-    let initialYawRad = 0;
+    const initialYawRad = 0;
 
     if (systemEntryMode === 'UNDOCK') {
-      // Launch straight out of the station's +Z docking slot into open space
+      // Launch straight out of the station's planet-facing (-Z) docking bay toward the planet
       currentShip.position = {
         x: stationPos.x,
         y: stationPos.y,
-        z: stationPos.z + 250,
+        z: stationPos.z - 250,
       };
-      currentShip.velocity = { x: 0, y: 0, z: 58 };
-      initialYawRad = Math.PI;
+      currentShip.velocity = { x: 0, y: 0, z: -58 };
     } else {
       // Emerge from Witchspace looking straight toward the station & planet
       currentShip.position = { x: 0, y: 0, z: 0 };
       currentShip.velocity = { x: 0, y: 0, z: -48 };
-      initialYawRad = 0;
     }
 
     physicsService3D.initializeShip(currentShip, initialYawRad);

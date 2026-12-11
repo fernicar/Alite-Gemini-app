@@ -53,33 +53,34 @@ interface SystemViewProps {
 }
 
 /**
- * Wraps an angle difference onto [-PI/2, PI/2] because a rectangular
- * Coriolis / Dodec / Icosaeder docking slot is 180°-symmetric.
+ * Computes the exact screen-space clockwise angle (in [-PI/2, PI/2]) of the
+ * station's rotating rectangular docking slot relative to the player's current
+ * 3D cockpit horizon. Works accurately from any 3D approach angle or roll.
  */
-export function computeSlotRollMismatch(shipRollRad: number, stationRollRad: number): number {
-  let diff = (shipRollRad - stationRollRad) % Math.PI;
-  if (diff > Math.PI / 2) diff -= Math.PI;
-  if (diff < -Math.PI / 2) diff += Math.PI;
-  return diff;
+export function computeSlotRollMismatch(body: CANNON.Body, stationRollRad: number): number {
+  const slotWorld = new CANNON.Vec3(Math.cos(stationRollRad), Math.sin(stationRollRad), 0);
+  const shipRight = body.quaternion.vmult(new CANNON.Vec3(1, 0, 0));
+  const shipUp = body.quaternion.vmult(new CANNON.Vec3(0, 1, 0));
+
+  const rx = slotWorld.dot(shipRight);
+  const ry = slotWorld.dot(shipUp);
+
+  // Canvas Y points downward, so clockwise screen tilt of the slot is atan2(-ry, rx)
+  let angle = Math.atan2(-ry, rx) % Math.PI;
+  if (angle > Math.PI / 2) angle -= Math.PI;
+  if (angle < -Math.PI / 2) angle += Math.PI;
+  return angle;
 }
 
 /**
- * Computes ship roll angle around world -Z when approaching the station's +Z docking bay.
- */
-export function getShipRollAngle(body: CANNON.Body): number {
-  const localRight = body.quaternion.vmult(new CANNON.Vec3(1, 0, 0));
-  return Math.atan2(localRight.y, localRight.x);
-}
-
-/**
- * Builds subtle rectangular holographic approach beacons extending along +Z
- * in front of the station's rotating docking slot so the orientation is unmistakable in 3D.
+ * Builds subtle rectangular holographic approach beacons extending along -Z
+ * (between the planet and the station) matching the 3:1 horizontal docking slot.
  */
 function createDockingGuideCorridor(stationRadius: number): THREE.Group {
   const guideGroup = new THREE.Group();
-  const baseW = stationRadius * 0.56;
-  const baseH = stationRadius * 0.19;
-  const distances = [stationRadius * 1.15, stationRadius * 1.75, stationRadius * 2.45];
+  const baseW = stationRadius * 0.42;
+  const baseH = stationRadius * 0.14;
+  const distances = [-stationRadius * 0.95, -stationRadius * 1.48, -stationRadius * 2.1];
 
   distances.forEach((zDist, idx) => {
     const scale = 1 + idx * 0.18;
@@ -577,12 +578,14 @@ const SystemView: React.FC<SystemViewProps> = (props) => {
           const group = new THREE.Group();
 
           if (cel.data.type === 'Station') {
-            // Rotate station model 180° on Y so its -Z docking slot faces +Z (toward incoming players)
+            // Raw Oolite station models have their docking hole on +Z with its long axis along Y.
+            // Rotate Z by +90° (long axis horizontal) and Y by 180° so the sealed docking tunnel
+            // faces -Z directly toward the planet (classic Elite / Alite planet-facing slot!).
             const stationInner = createStationMesh(stationTypeName, cel.data.radius);
-            stationInner.rotation.y = Math.PI;
+            stationInner.rotation.set(0, Math.PI, Math.PI / 2);
             group.add(stationInner);
 
-            // Rotating holographic rectangular approach corridor on +Z
+            // Rotating holographic rectangular approach corridor on -Z (between planet and station)
             group.add(createDockingGuideCorridor(cel.data.radius));
           } else if (cel.data.type === 'Planet') {
             const planetBody = new THREE.Mesh(
@@ -651,21 +654,22 @@ const SystemView: React.FC<SystemViewProps> = (props) => {
           // Pure docking-axis spin matching authentic Elite / Alite docking slot rotation
           mesh.rotation.set(0, 0, stationRollRef.current);
 
-          // Optional nostalgic manual fly-in docking:
-          // Align roll with the rotating slot and glide gently into the +Z bay entrance!
+          // Optional nostalgic manual fly-in docking from the planet-facing corridor (-Z side):
+          // Approach from between planet and station (facing +Z), match roll, and glide into the slot!
           if (currentShipBody && !manualDockTriggeredRef.current) {
             const dx = currentShipBody.position.x - cel.data.position.x;
             const dy = currentShipBody.position.y - cel.data.position.y;
             const dz = currentShipBody.position.z - cel.data.position.z;
             const lateralDist = Math.hypot(dx, dy);
 
-            if (dz > cel.data.radius * 0.55 && dz < cel.data.radius * 1.45 && lateralDist < 48) {
+            if (dz < -cel.data.radius * 0.5 && dz > -cel.data.radius * 1.45 && lateralDist < 48) {
               const shipForward = currentShipBody.quaternion.vmult(new CANNON.Vec3(0, 0, -1));
               const speed = currentShipBody.velocity.length();
-              const shipRoll = getShipRollAngle(currentShipBody);
-              const rollMismatch = Math.abs(computeSlotRollMismatch(shipRoll, stationRollRef.current));
+              const rollMismatch = Math.abs(
+                computeSlotRollMismatch(currentShipBody, stationRollRef.current)
+              );
 
-              if (shipForward.z < -0.78 && speed < 105 && rollMismatch < 0.38) {
+              if (shipForward.z > 0.78 && speed < 105 && rollMismatch < 0.38) {
                 manualDockTriggeredRef.current = true;
                 manualDockFn();
               }

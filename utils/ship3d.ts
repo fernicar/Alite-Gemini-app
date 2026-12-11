@@ -221,27 +221,82 @@ export const createShipMesh = (
     starboardBeacon.position.set(metrics.halfSize.x * 0.86, 0, metrics.rearZ * 0.35);
     group.add(starboardBeacon);
   } else if (metrics && entry.category === 'station') {
-    // Glowing docking bay beacon frame on the station's -Z docking axis
-    const slotW = metrics.width * 0.28;
-    const slotH = metrics.height * 0.11;
-    const slotZ = metrics.noseZ - 0.015;
+    // Authentic Oolite/Alite station models (coriolis, dodec, icosaeder) have their
+    // rectangular docking bay hole on the +Z face (after z -> -z conversion) with
+    // companion `*_dock.dat.txt` recessed interior tunnel geometry matching vertex-for-vertex.
+    const dockGeo = modelService.getSubmeshGeometry(`${entry.key}_dock`, entry.key);
 
-    const frameGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(slotW, slotH, 0.04));
-    const frameMat = new THREE.LineBasicMaterial({ color: 0x38bdf8 });
-    const frame = new THREE.LineSegments(frameGeo, frameMat);
-    frame.position.set(0, 0, slotZ);
-    group.add(frame);
+    let slotW = metrics.width * 0.064 * 2;
+    let slotH = metrics.height * 0.192 * 2;
+    let mouthZ = metrics.rearZ;
+    let backZ = 0;
 
-    const bayGlowGeo = new THREE.PlaneGeometry(slotW * 0.86, slotH * 0.72);
+    if (dockGeo && dockGeo.boundingBox) {
+      const dockSize = new THREE.Vector3();
+      dockGeo.boundingBox.getSize(dockSize);
+      slotW = dockSize.x;
+      slotH = dockSize.y;
+      mouthZ = dockGeo.boundingBox.max.z;
+      backZ = dockGeo.boundingBox.min.z;
+
+      // Recessed dark-metallic interior docking tunnel (seals the hollow hull interior!)
+      const tunnelMat = new THREE.MeshStandardMaterial({
+        color: 0x162030,
+        flatShading: true,
+        metalness: 0.72,
+        roughness: 0.44,
+        side: THREE.DoubleSide,
+      });
+      const tunnelMesh = new THREE.Mesh(dockGeo, tunnelMat);
+      tunnelMesh.userData.sharedGeometry = true;
+      group.add(tunnelMesh);
+
+      // Subtle interior tunnel rib highlights for clear 3D depth perception
+      const tunnelEdgesGeo = new THREE.EdgesGeometry(dockGeo, 20);
+      const tunnelEdgesMat = new THREE.LineBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.45,
+      });
+      group.add(new THREE.LineSegments(tunnelEdgesGeo, tunnelEdgesMat));
+    }
+
+    // Glowing perimeter beacon frame flush around the exact docking hole mouth on +Z
+    const hw = slotW * 0.5;
+    const hh = slotH * 0.5;
+    const rimZ = mouthZ + 0.004;
+    const rimPts = [
+      new THREE.Vector3(-hw, -hh, rimZ),
+      new THREE.Vector3(hw, -hh, rimZ),
+      new THREE.Vector3(hw, hh, rimZ),
+      new THREE.Vector3(-hw, hh, rimZ),
+    ];
+    const rimGeo = new THREE.BufferGeometry().setFromPoints(rimPts);
+    const rimMat = new THREE.LineBasicMaterial({ color: 0x38bdf8 });
+    group.add(new THREE.LineLoop(rimGeo, rimMat));
+
+    // Inner amber airlock glow recessed deep inside the docking tunnel (not blocking the outer hole!)
+    const bayGlowGeo = new THREE.PlaneGeometry(slotW * 0.88, slotH * 0.88);
     const bayGlowMat = new THREE.MeshBasicMaterial({
       color: 0xf59e0b,
       transparent: true,
-      opacity: 0.75,
+      opacity: 0.82,
       side: THREE.DoubleSide,
     });
     const bayGlow = new THREE.Mesh(bayGlowGeo, bayGlowMat);
-    bayGlow.position.set(0, 0, slotZ + 0.01);
+    bayGlow.position.set(0, 0, backZ + 0.03);
     group.add(bayGlow);
+
+    // Subtle amber beacon lamps flanking the slot's long axis ends at the mouth
+    const lampRadius = Math.max(slotW * 0.12, 0.014);
+    const lampGeo = new THREE.SphereGeometry(lampRadius, 6, 6);
+    const lampMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+    const topLamp = new THREE.Mesh(lampGeo, lampMat);
+    topLamp.position.set(0, hh + lampRadius * 1.4, rimZ);
+    group.add(topLamp);
+    const botLamp = new THREE.Mesh(lampGeo.clone(), lampMat.clone());
+    botLamp.position.set(0, -hh - lampRadius * 1.4, rimZ);
+    group.add(botLamp);
   }
 
   // Apply world-space scale unless caller requested normalized preview geometry

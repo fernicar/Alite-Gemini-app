@@ -73,6 +73,31 @@ class ModelService {
     return this.getNormalizedGeometry(shipType);
   }
 
+  /**
+   * Loads a companion submesh (such as `coriolis_dock`, `dodec_dock`, `icosaeder_dock`)
+   * using the exact center & scale factor of its host parent model so vertices lock flush.
+   */
+  public getSubmeshGeometry(submeshKey: string, parentKey: string): THREE.BufferGeometry | null {
+    const cleanSub = submeshKey.toLowerCase();
+    const rawText = RAW_MODELS_BY_KEY[cleanSub];
+    if (!rawText) return null;
+
+    const cacheKey = `${cleanSub}::parent::${resolveModelKey(parentKey)}`;
+    const cached = this.geometryCache.get(cacheKey);
+    if (cached) return cached;
+
+    const parentMetrics = this.getModelMetrics(parentKey);
+    if (!parentMetrics) return null;
+
+    const geo = parseDatModel(rawText, {
+      category: 'station',
+      overrideCenter: parentMetrics.rawCenter,
+      overrideScaleFactor: parentMetrics.scaleFactor,
+    });
+    this.geometryCache.set(cacheKey, geo);
+    return geo;
+  }
+
   public getModelMetrics(typeOrKey: string): DatModelMetrics | null {
     const geo = this.getNormalizedGeometry(typeOrKey);
     return (geo.userData.metrics as DatModelMetrics | undefined) ?? null;

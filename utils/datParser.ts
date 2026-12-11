@@ -10,6 +10,8 @@ export interface DatModelMetrics {
   length: number;
   vertexCount: number;
   faceCount: number;
+  rawCenter: THREE.Vector3;
+  scaleFactor: number;
 }
 
 export interface ParseDatOptions {
@@ -17,6 +19,10 @@ export interface ParseDatOptions {
   category?: 'ship' | 'station' | 'prop';
   /** Target length along the model's largest axis (defaults to 2.0 so geometry fits in [-1, 1]). */
   normalizeExtent?: number;
+  /** Optional parent-model center override so submeshes (like *_dock) align vertex-for-vertex with their host hull. */
+  overrideCenter?: THREE.Vector3;
+  /** Optional parent-model scale override so submeshes share the exact scale of their host hull. */
+  overrideScaleFactor?: number;
 }
 
 interface ParsedFace {
@@ -37,7 +43,12 @@ export const parseDatModel = (
   text: string,
   options: ParseDatOptions = {}
 ): THREE.BufferGeometry => {
-  const { category = 'ship', normalizeExtent = 2.0 } = options;
+  const {
+    category = 'ship',
+    normalizeExtent = 2.0,
+    overrideCenter,
+    overrideScaleFactor,
+  } = options;
   const lines = text.split(/\r?\n/);
 
   const rawVertices: THREE.Vector3[] = [];
@@ -132,14 +143,15 @@ export const parseDatModel = (
   rawBox.getCenter(rawCenter);
   rawBox.getSize(rawSize);
 
+  const effectiveCenter = overrideCenter ? overrideCenter.clone() : rawCenter;
   const maxDim = Math.max(rawSize.x, rawSize.y, rawSize.z, 0.0001);
-  const scaleFactor = normalizeExtent / maxDim;
+  const scaleFactor = overrideScaleFactor ?? normalizeExtent / maxDim;
 
   const vertices = rawVertices.map(v =>
     new THREE.Vector3(
-      (v.x - rawCenter.x) * scaleFactor,
-      (v.y - rawCenter.y) * scaleFactor,
-      (v.z - rawCenter.z) * scaleFactor
+      (v.x - effectiveCenter.x) * scaleFactor,
+      (v.y - effectiveCenter.y) * scaleFactor,
+      (v.z - effectiveCenter.z) * scaleFactor
     )
   );
 
@@ -283,6 +295,8 @@ export const parseDatModel = (
     length: size.z,
     vertexCount: vertices.length,
     faceCount: faces.length,
+    rawCenter: effectiveCenter,
+    scaleFactor,
   };
   geometry.userData.metrics = metrics;
 

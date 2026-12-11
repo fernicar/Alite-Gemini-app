@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { Target, NpcEntity, CelestialEntity } from '../App';
 import { Salvage } from '../types';
 import { playerController3D, FlightControlMode } from '../services/playerController3D';
-import { computeSlotRollMismatch, getShipRollAngle } from './SystemView';
+import { computeSlotRollMismatch } from './SystemView';
 
 interface SystemViewHUDProps {
   shipBody: CANNON.Body | null;
@@ -299,10 +299,10 @@ export const SystemViewHUD: React.FC<SystemViewHUDProps> = ({
 
           // D. Station Docking Slot Roll-Alignment Guide (active in LANDING mode or within 1500m of Station)
           if (stationEntity && (curFlightMode === 'LANDING' || stationDist < 1500)) {
-            const shipRoll = getShipRollAngle(shipBody);
             const stationRoll = stationRollRef.current;
-            const mismatch = computeSlotRollMismatch(shipRoll, stationRoll);
+            const mismatch = computeSlotRollMismatch(shipBody, stationRoll);
             const isAligned = Math.abs(mismatch) < 0.3;
+            const onPlanetSide = shipBody.position.z < stationEntity.body.position.z;
 
             const gx = cx;
             const gy = cy + Math.min(138, h * 0.24);
@@ -314,17 +314,21 @@ export const SystemViewHUD: React.FC<SystemViewHUDProps> = ({
             ctx.arc(gx, gy, gr + 6, 0, Math.PI * 2);
             ctx.fill();
 
-            ctx.strokeStyle = isAligned ? 'rgba(52, 211, 153, 0.85)' : 'rgba(245, 158, 11, 0.72)';
+            ctx.strokeStyle = !onPlanetSide
+              ? 'rgba(56, 189, 248, 0.72)'
+              : isAligned
+              ? 'rgba(52, 211, 153, 0.85)'
+              : 'rgba(245, 158, 11, 0.72)';
             ctx.lineWidth = 1.6;
             ctx.beginPath();
             ctx.arc(gx, gy, gr, 0, Math.PI * 2);
             ctx.stroke();
 
-            // Rotating station slot rectangle (relative to player's cockpit roll)
+            // Rotating station slot rectangle (exact 1:1 cockpit screen angle)
             ctx.save();
             ctx.translate(gx, gy);
-            ctx.rotate(-mismatch);
-            ctx.strokeStyle = isAligned ? '#34d399' : '#f59e0b';
+            ctx.rotate(mismatch);
+            ctx.strokeStyle = !onPlanetSide ? '#38bdf8' : isAligned ? '#34d399' : '#f59e0b';
             ctx.lineWidth = 2.2;
             ctx.strokeRect(-24, -8, 48, 16);
             ctx.restore();
@@ -347,9 +351,13 @@ export const SystemViewHUD: React.FC<SystemViewHUDProps> = ({
             // Label beneath roll guide
             ctx.font = 'bold 10px monospace';
             ctx.textAlign = 'center';
-            ctx.fillStyle = isAligned ? '#6ee7b7' : '#fcd34d';
+            ctx.fillStyle = !onPlanetSide ? '#7dd3fc' : isAligned ? '#6ee7b7' : '#fcd34d';
             ctx.fillText(
-              isAligned ? 'SLOT ROLL ALIGNED' : 'ROLL [A/D] TO MATCH SLOT',
+              !onPlanetSide
+                ? 'BAY FACES PLANET — LOOP TO FRONT'
+                : isAligned
+                ? 'SLOT ROLL ALIGNED'
+                : 'ROLL [A/D] TO MATCH SLOT',
               gx,
               gy + gr + 18
             );
